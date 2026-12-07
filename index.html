@@ -366,6 +366,7 @@ var loadSerial=0;
 async function load(file){
 var serial=++loadSerial;
 stop();mediaState='loading';syncControls();fn.textContent=file.name;du.textContent='0:00';pr.max=100;
+transportFile=file; transportBroken=false;
 if(audio){audio.onloadedmetadata=audio.oncanplay=audio.ontimeupdate=audio.onended=audio.onerror=null;audio.pause();var old=audio.src;audio.removeAttribute('src');audio.load();URL.revokeObjectURL(old);audio=null}
 try{if(src)src.disconnect();if(an)an.disconnect();if(output)output.disconnect();src=an=output=null;
 if(!ac){var AudioCtx=window.AudioContext||window.webkitAudioContext;if(!AudioCtx)throw new Error('Web Audio unavailable');ac=new AudioCtx()}
@@ -380,13 +381,63 @@ audio.ontimeupdate=function(){if(audio!==current||!playing)return;pr.value=curre
 audio.onended=function(){if(audio!==current||mediaState!=='ready')return;halt();pr.value=current.duration;ct.textContent=fmt(current.duration);syncControls();showUI()};
 audio.onerror=function(){if(audio===current)failMedia()};
 an=ac.createAnalyser();an.fftSize=2048;an.smoothingTimeConstant=0.25;
+watchTransport(ac);
 freqBuf=new Uint8Array(an.frequencyBinCount);wave=new Uint8Array(an.fftSize);
 src=ac.createMediaElementSource(audio);src.connect(an);output=ac.createGain();output.gain.value=0;an.connect(output);output.connect(ac.destination);audio.src=URL.createObjectURL(file);audio.load();markReady();if(mediaState==='loading'&&!current.error){mediaState='ready';syncControls()}idle();
 }catch(e){failMedia()}
 }
 function fmt(s){s=Number.isFinite(s)?s:0;return Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')}
 function stop(){halt();if(audio){audio.pause();if(mediaState==='ready'){try{audio.currentTime=0}catch(e){}}}pr.value=0;ct.textContent='0:00';syncControls();showUI();idle()}
-pl.onclick=async function(){if(!audio||mediaState!=='ready'||playing||starting)return;var current=audio,token=++epoch;starting=true;syncControls();try{var resume=ac.state!=='running'?ac.resume():Promise.resolve();var playback=current.play();await Promise.all([resume,playback]);if(token!==epoch||audio!==current)return;muteOutput(false);starting=false;playing=true;syncControls();lastSw=performance.now();lastFrame=0;hideUI();keepAwake();loop()}catch(e){if(token!==epoch)return;if(current.error||e.name==='NotSupportedError'){failMedia();return}current.pause();halt();syncControls();showUI();fn.textContent='Ошибка воспроизведения'}};
+/* TRANSPORT_RECOVERY_V1 */
+var transportFile, transportBroken=false, transportWatched;
+function interruptTransport(current) {
+  if(audio!==current)return;
+  transportBroken=true;
+  halt();current.pause();syncControls();showUI();
+  fn.textContent='Звук прерван. Нажми ▶ ещё раз';
+}
+function watchTransport(context) {
+  if(transportWatched===context)return;
+  transportWatched=context;
+  context.addEventListener('statechange',function(){
+    if(ac!==context||!audio)return;
+    if(playing&&context.state!=='running')interruptTransport(audio);
+  });
+}
+pl.onclick=async function(event){
+  if(!audio||mediaState!=='ready'||playing||starting)return;
+  var current=audio,context=ac,token=++epoch,timer;
+  if(transportBroken||!context||context.state==='closed'||context.state==='interrupted'){
+    if(!event||!event.isTrusted||!transportFile)return;
+    var file=transportFile,position=current.currentTime;
+    halt();current.pause();
+    if(context){try{Promise.resolve(context.close()).catch(function(){});}catch(e){}}
+    ac=null;
+    try{
+      var pending=load(file),serial=loadSerial;
+      await pending;
+      if(serial!==loadSerial||transportFile!==file||mediaState!=='ready'||playing||starting)return;
+      if(Number.isFinite(position)&&position>0)audio.currentTime=position;
+      fn.textContent='Звук восстановлен. Нажми ▶';
+    }catch(e){
+      if(serial===loadSerial){halt();syncControls();showUI();fn.textContent='Не удалось восстановить звук. Выбери файл снова';}
+    }
+    return;
+  }
+  starting=true;syncControls();
+  try{
+    var resume=context.state!=='running'?context.resume():Promise.resolve();
+    var playback=current.play();
+    await Promise.race([Promise.all([resume,playback]),new Promise(function(_,reject){timer=setTimeout(function(){reject(new Error('Transport timeout'));},3000);})]);
+    if(token!==epoch||audio!==current||ac!==context)return;
+    if(context.state!=='running'||current.paused)throw new Error('Transport interrupted');
+    muteOutput(false);starting=false;playing=true;syncControls();lastSw=performance.now();lastFrame=0;hideUI();keepAwake();loop();
+  }catch(e){
+    if(token!==epoch||audio!==current||ac!==context)return;
+    if(current.error||e.name==='NotSupportedError'){failMedia();return;}
+    interruptTransport(current);
+  }finally{clearTimeout(timer);}
+};
 pa.onclick=function(){if(!audio||mediaState!=='ready'||(!playing&&!starting))return;halt();audio.pause();syncControls();showUI()};
 st.onclick=stop;
 pr.oninput=function(){if(audio&&mediaState==='ready'&&audio.readyState>=1){audio.currentTime=+pr.value;prevSpec=null;fluxAvg=0;resetImpact();ct.textContent=fmt(audio.currentTime)}};
