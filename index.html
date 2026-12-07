@@ -518,77 +518,97 @@ var loadSerial=0;
 async function load(file){
 var serial=++loadSerial;
 stop();mediaState='loading';syncControls();fn.textContent=file.name;du.textContent='0:00';pr.max=100;
-transportFile=file; transportBroken=false;
+transportFile=file; transportBroken=false; transportDirect=false;
 if(audio){audio.onloadedmetadata=audio.oncanplay=audio.ontimeupdate=audio.onended=audio.onerror=null;audio.pause();var old=audio.src;audio.removeAttribute('src');audio.load();URL.revokeObjectURL(old);audio=null}
 try{if(src)src.disconnect();if(an)an.disconnect();if(output)output.disconnect();src=an=output=null;
-if(!ac){var AudioCtx=window.AudioContext||window.webkitAudioContext;if(!AudioCtx)throw new Error('Web Audio unavailable');ac=new AudioCtx()}
+
 var h=2166136261;try{for(var offset of [0,Math.max(0,Math.floor(file.size/2)-32768),Math.max(0,file.size-65536)]){var bytes=new Uint8Array(await file.slice(offset,offset+65536).arrayBuffer());if(serial!==loadSerial)return;for(var byte of bytes)h=Math.imul(h^byte,16777619)}h=(h^file.size)>>>0}catch(e){if(serial!==loadSerial)return;failMedia();return}
 if(serial!==loadSerial)return;var palette=h%48;hue=(palette%24)*15;accent=(hue+(palette<24?150:210))%360;vortexHue=chooseVortexHue(hue,accent);buildTrackSet(h);resetVisual();
-audio=new Audio();audio.preload='auto';audio.playsInline=true;
-audio.setAttribute('playsinline','');audio.setAttribute('webkit-playsinline','');
+audio=makeTransportAudio(serial);
 var current=audio;
-function markReady(){if(serial!==loadSerial||audio!==current||mediaState==='error'||current.error||current.readyState<1)return;du.textContent=fmt(current.duration);pr.max=Number.isFinite(current.duration)&&current.duration>0?current.duration:100;if(mediaState==='loading')mediaState='ready';syncControls()}
-audio.onloadedmetadata=audio.oncanplay=markReady;
-audio.ontimeupdate=function(){if(audio!==current||!playing)return;pr.value=current.currentTime;ct.textContent=fmt(current.currentTime)};
-audio.onended=function(){if(audio!==current||mediaState!=='ready')return;halt();pr.value=current.duration;ct.textContent=fmt(current.duration);syncControls();showUI()};
-audio.onerror=function(){if(audio===current)failMedia()};
-an=ac.createAnalyser();an.fftSize=2048;an.smoothingTimeConstant=0.25;
-watchTransport(ac);
-freqBuf=new Uint8Array(an.frequencyBinCount);wave=new Uint8Array(an.fftSize);backdropSpectrum=new Float32Array(an.frequencyBinCount);
-src=ac.createMediaElementSource(audio);src.connect(an);output=ac.createGain();output.gain.value=0;an.connect(output);output.connect(ac.destination);audio.src=URL.createObjectURL(file);audio.load();markReady();if(mediaState==='loading'&&!current.error){mediaState='ready';syncControls()}idle();
+var url=URL.createObjectURL(file);
+try{
+  if(!ac||ac.state==='closed'){var AudioCtx=window.AudioContext||window.webkitAudioContext;if(!AudioCtx)throw Error('Web Audio unavailable');ac=new AudioCtx()}
+  an=ac.createAnalyser();an.fftSize=2048;an.smoothingTimeConstant=0.25;
+  watchTransport(ac);
+  freqBuf=new Uint8Array(an.frequencyBinCount);wave=new Uint8Array(an.fftSize);backdropSpectrum=new Float32Array(an.frequencyBinCount);
+  src=ac.createMediaElementSource(audio);src.connect(an);output=ac.createGain();output.gain.value=0;an.connect(output);output.connect(ac.destination);
+}catch(e){
+  detachTransportGraph();
+  retireTransportAudio(audio);audio=makeTransportAudio(serial);current=audio;transportDirect=true;
+}
+audio.src=url;audio.load();if(mediaState==='loading'&&!current.error){mediaState='ready';syncControls()}idle();
 }catch(e){failMedia()}
 }
 function fmt(s){s=Number.isFinite(s)?s:0;return Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')}
 function stop(){halt();if(audio){audio.pause();if(mediaState==='ready'){try{audio.currentTime=0}catch(e){}}}pr.value=0;ct.textContent='0:00';syncControls();showUI();idle()}
-/* TRANSPORT_RECOVERY_V1 */
-var transportFile, transportBroken=false, transportWatched;
-function interruptTransport(current) {
-  if(audio!==current)return;
-  transportBroken=true;
-  halt();current.pause();syncControls();showUI();
-  fn.textContent='Звук прерван. Нажми ▶ ещё раз';
+/* TRANSPORT_RECOVERY_V1: direct fallback */
+var transportFile,transportBroken=false,transportWatched,transportDirect=false;
+function retireTransportAudio(current){
+  current.onloadedmetadata=current.oncanplay=current.ontimeupdate=current.onended=current.onerror=null;
+  current.pause();current.removeAttribute('src');current.load();
 }
-function watchTransport(context) {
-  if(transportWatched===context)return;
-  transportWatched=context;
-  context.addEventListener('statechange',function(){
-    if(ac!==context||!audio)return;
-    if(playing&&context.state!=='running')interruptTransport(audio);
-  });
+function detachTransportGraph(){
+  var context=ac;ac=null;transportWatched=null;
+  for(var node of [src,an,output])if(node){try{node.disconnect()}catch(e){}}
+  src=an=output=null;
+  if(context){try{Promise.resolve(context.close()).catch(function(){})}catch(e){}}
+}
+function makeTransportAudio(serial,position){
+  var current=new Audio();current.preload='auto';current.playsInline=true;
+  current.setAttribute('playsinline','');current.setAttribute('webkit-playsinline','');
+  var pending=Number.isFinite(position)&&position>0?position:null;
+  function markReady(){
+    if(serial!==loadSerial||audio!==current||mediaState==='error'||current.error||current.readyState<1)return;
+    if(pending!==null){try{current.currentTime=Number.isFinite(current.duration)?Math.min(pending,current.duration):pending;pending=null}catch(e){}}
+    du.textContent=fmt(current.duration);pr.max=Number.isFinite(current.duration)&&current.duration>0?current.duration:100;
+    if(mediaState==='loading')mediaState='ready';syncControls();
+  }
+  current.onloadedmetadata=current.oncanplay=markReady;
+  current.ontimeupdate=function(){if(audio!==current||!playing)return;pr.value=current.currentTime;ct.textContent=fmt(current.currentTime)};
+  current.onended=function(){if(audio!==current||mediaState!=='ready')return;halt();pr.value=current.duration;ct.textContent=fmt(current.duration);syncControls();showUI()};
+  current.onerror=function(){if(audio===current)failMedia()};
+  return current;
+}
+function interruptTransport(current){
+  if(audio!==current)return;
+  transportBroken=true;halt();current.pause();syncControls();showUI();
+  fn.textContent='Звук прерван. Нажми ▶ для запуска без визуализации';
+}
+function watchTransport(context){
+  if(transportWatched===context)return;transportWatched=context;
+  context.addEventListener('statechange',function(){if(ac===context&&audio&&!transportDirect&&playing&&context.state!=='running')interruptTransport(audio)});
 }
 pl.onclick=async function(event){
   if(!audio||mediaState!=='ready'||playing||starting)return;
-  var current=audio,context=ac,token=++epoch,timer;
-  if(transportBroken||!context||context.state==='closed'||context.state==='interrupted'){
-    if(!event||!event.isTrusted||!transportFile)return;
-    var file=transportFile,position=current.currentTime;
-    halt();current.pause();
-    if(context){try{Promise.resolve(context.close()).catch(function(){});}catch(e){}}
-    ac=null;
-    try{
-      var pending=load(file),serial=loadSerial;
-      await pending;
-      if(serial!==loadSerial||transportFile!==file||mediaState!=='ready'||playing||starting)return;
-      if(Number.isFinite(position)&&position>0)audio.currentTime=position;
-      fn.textContent='Звук восстановлен. Нажми ▶';
-    }catch(e){
-      if(serial===loadSerial){halt();syncControls();showUI();fn.textContent='Не удалось восстановить звук. Выбери файл снова';}
-    }
-    return;
+  var current=audio,context=ac,timer;
+  if(!transportDirect&&(transportBroken||!context||context.state==='closed'||context.state==='interrupted')){
+    if(!event||!event.isTrusted)return;
+    var url=current.src,position=current.currentTime;
+    if(!url)return;
+    halt();retireTransportAudio(current);detachTransportGraph();
+    current=audio=makeTransportAudio(loadSerial,position);current.src=url;
+    transportDirect=true;transportBroken=false;context=null;
   }
+  var direct=transportDirect,token=++epoch;
   starting=true;syncControls();
   try{
-    var resume=context.state!=='running'?context.resume():Promise.resolve();
+    var resume=direct||context.state==='running'?Promise.resolve():Promise.resolve(context.resume());
+    resume.catch(function(){});
     var playback=current.play();
-    await Promise.race([Promise.all([resume,playback]),new Promise(function(_,reject){timer=setTimeout(function(){reject(new Error('Transport timeout'));},3000);})]);
+    await Promise.race([Promise.all([resume,playback]),new Promise(function(_,reject){timer=setTimeout(function(){reject(Error('Transport timeout'))},3000)})]);
     if(token!==epoch||audio!==current||ac!==context)return;
-    if(context.state!=='running'||current.paused)throw new Error('Transport interrupted');
-    muteOutput(false);starting=false;playing=true;syncControls();lastSw=performance.now();lastFrame=0;hideUI();keepAwake();loop();
+    if(current.paused||(!direct&&context.state!=='running'))throw Error('Transport interrupted');
+    if(!direct)muteOutput(false);
+    starting=false;playing=true;syncControls();lastSw=performance.now();lastFrame=0;
+    if(direct){fn.textContent='Воспроизведение без визуализации';showUI();idle();}
+    else{hideUI();keepAwake();loop()}
   }catch(e){
     if(token!==epoch||audio!==current||ac!==context)return;
     if(current.error||e.name==='NotSupportedError'){failMedia();return;}
-    interruptTransport(current);
-  }finally{clearTimeout(timer);}
+    if(!direct)interruptTransport(current);
+    else{halt();current.pause();syncControls();showUI();fn.textContent='Не удалось запустить звук. Нажми ▶ ещё раз';}
+  }finally{clearTimeout(timer)}
 };
 pa.onclick=function(){if(!audio||mediaState!=='ready'||(!playing&&!starting))return;halt();audio.pause();syncControls();showUI()};
 st.onclick=stop;
