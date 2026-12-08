@@ -173,7 +173,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
     img.onerror = () => finish(false);
     img.src = url;
   }
-  function drawScene({ctx,w,h,time=0,bass=0,energy=0,hit=0,spectrum,scale=1,intensity=1,backdropAlpha=0,clock}, active) {
+  function drawScene({ctx,w,h,time=0,bass=0,energy=0,hit=0,spectrum,scale=1,intensity=1,backdropAlpha=0,clock,emojiTime=time}, active) {
     if (!ctx || !Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return;
     const s = Math.min(w,h), t = clamp(time,0,1e9);
     const b = unit(bass), e = unit(energy), k = unit(hit);
@@ -292,7 +292,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
         ctx.arc(x*d,y*d,head*0.65,0,TAU);
         ctx.fill();
       }
-      drawEmojiCenter(ctx,{r,t,drive,punch},clock,active);
+      drawEmojiCenter(ctx,{r,t:emojiTime,drive,punch},clock,active);
     } finally {
       ctx.restore();
       // Canvas paths are not part of the save/restore stack.
@@ -488,18 +488,28 @@ try {
 }catch(e){}
 
 var emojiColorBins=24;
-var emojiColors=[];
+var emojiColors=[],emojiFlowColors=[];
+function emojiPaletteTable(stops,cyclic){
+  var segments=cyclic?stops.length:stops.length-1;
+  return Array.from({length:emojiColorBins},function(_,i){
+    var u=i/(cyclic?emojiColorBins:emojiColorBins-1)*segments;
+    var j=Math.min(segments-1,Math.floor(u)),f=u-j;
+    return stops[j].map(
+      (v,k)=>Math.round(v+(stops[(j+1)%stops.length][k]-v)*f)
+    ).join(',');
+  });
+}
+function emojiFlowBin(pathTime,audioTime){
+  var u=pathTime-audioTime/16;
+  u-=Math.floor(u);
+  return Math.round(u*emojiColorBins)%emojiColorBins;
+}
 function rebuildEmojiPalette(){
   var stops=emojiSelected.map(
     id=>emojiPresets.find(p=>p[0]===id)[2]
   );
-  emojiColors=Array.from({length:emojiColorBins},function(_,i){
-    var u=i/(emojiColorBins-1)*(stops.length-1);
-    var j=Math.min(stops.length-2,Math.floor(u)),f=u-j;
-    return stops[j].map(
-      (v,k)=>Math.round(v+(stops[j+1][k]-v)*f)
-    ).join(',');
-  });
+  emojiColors=emojiPaletteTable(stops,false);
+  emojiFlowColors=emojiPaletteTable(stops,true);
 }
 rebuildEmojiPalette();
 
@@ -553,7 +563,7 @@ function emojiShape(kind) {
   }
   var total=paths.reduce(function(s,p){return s+p.weight;},0);
   // Each point carries its position and signed normal/tangent offset.
-  var out=new Float32Array(emojiN*4);
+  var out=new Float32Array(emojiN*5);
   for(var i=0;i<emojiN;i++){
     var u=(i+.5)/emojiN*total,j=0;
     while(j<paths.length-1 && u>=paths[j].weight)u-=paths[j++].weight;
@@ -565,9 +575,10 @@ function emojiShape(kind) {
     if(len<1e-7){dx=1;dy=0;len=1;}
     dx/=len;dy/=len;
     var n=emojiScatter[i*2],q=emojiScatter[i*2+1];
-    out[i*4]=xy[0];out[i*4+1]=xy[1];
-    out[i*4+2]=-dy*n+dx*q;
-    out[i*4+3]=dx*n+dy*q;
+    out[i*5]=xy[0];out[i*5+1]=xy[1];
+    out[i*5+2]=-dy*n+dx*q;
+    out[i*5+3]=dx*n+dy*q;
+    out[i*5+4]=t;
   }
   return emojiShapes[kind]=out;
 }
@@ -583,6 +594,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
 
   var f=emojiProgress(clock);
   var r=metrics.r;
+  var phaseTime=Number.isFinite(metrics.t)?metrics.t:0;
   var b=playing
     ?Math.max(0,Math.min(1,metrics.drive||0))
     :0;
@@ -610,13 +622,13 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   emojiCounts.fill(0);
 
   for(var i=0;i<emojiN;i++){
-    var p=i*4;
+    var p=i*5;
     var x=emojiFrom[p]+(emojiTo[p]-emojiFrom[p])*f;
     var y=emojiFrom[p+1]+(emojiTo[p+1]-emojiFrom[p+1])*f;
     var nx=emojiFrom[p+2]+(emojiTo[p+2]-emojiFrom[p+2])*f;
     var ny=emojiFrom[p+3]+(emojiTo[p+3]-emojiFrom[p+3])*f;
-    var u=Math.max(0,Math.min(1,(x+1)/2));
-    var k=Math.round(u*(emojiColorBins-1));
+    var pathTime=emojiFrom[p+4]+(emojiTo[p+4]-emojiFrom[p+4])*f;
+    var k=emojiFlowBin(pathTime,phaseTime);
     var depth=emojiDepth[i];
     var edge=Math.max(0,(depth-.16)/.84);
     edge=edge*edge*(3-2*edge);
@@ -636,7 +648,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
           :.86+.10*hit;
 
       ctx.fillStyle=
-        'rgba('+emojiColors[k]+','+opacity+')';
+        'rgba('+emojiFlowColors[k]+','+opacity+')';
 
       ctx.beginPath();
 
@@ -861,7 +873,8 @@ function hideUI(){topUI.classList.add('hide');botUI.classList.add('hide')}
 function showUI(){topUI.classList.remove('hide');botUI.classList.remove('hide')}
 function bands(freq){var hz=ac.sampleRate/an.fftSize;function mean(lo,hi){var sum=0,n=0;for(var i=Math.max(1,Math.ceil(lo/hz));i<Math.min(freq.length,Math.ceil(hi/hz));i++){sum+=freq[i];n++}return sum/(Math.max(1,n)*255)}return{bass:mean(20,180),mid:mean(180,2500),high:mean(2500,10000)}}
 function idle(){
-  drawScene({ctx,w:c.clientWidth,h:c.clientHeight,scale:figScale,intensity:amp,clock:performance.now()},false);
+  drawScene({ctx,w:c.clientWidth,h:c.clientHeight,scale:figScale,intensity:amp,clock:performance.now(),
+    emojiTime:audio&&Number.isFinite(audio.currentTime)?audio.currentTime:0},false);
 }
 var t0=null,pinch0=null;
 c.addEventListener('touchstart',function(e){e.preventDefault();if(e.touches.length===1){var t=e.touches[0];t0={x:t.clientX,y:t.clientY,t:Date.now()}}else if(e.touches.length===2){var dx=e.touches[0].clientX-e.touches[1].clientX,dy=e.touches[0].clientY-e.touches[1].clientY;var my=(e.touches[0].clientY+e.touches[1].clientY)/2;pinch0={d:Math.hypot(dx,dy),scale:figScale,amp:amp,y:my};t0=null}else{t0=null;pinch0=null}},{passive:false});
