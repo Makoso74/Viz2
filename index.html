@@ -512,24 +512,22 @@ var emojiXY=new Float32Array(emojiN*2);
 var emojiBins=new Uint16Array(emojiN*emojiColorBins);
 var emojiCounts=new Uint16Array(emojiColorBins);
 var emojiDepth=new Float32Array(emojiN);
-var emojiOffset=new Float32Array(emojiN*2);
+var emojiScatter=new Float32Array(emojiN*2);
+var emojiShapes=[];
 
 for(let i=0;i<emojiN;i++){
-  var a=emojiHash(i+12000)*emojiTau;
   var u=emojiHash(i+14000);
-
-  // Dense core, soft shoulders, sparse outer grains.
-  var d=u<.65
-    ?.32*Math.pow(u/.65,1.45)
-    :u<.92
-      ?.32+.40*((u-.65)/.27)
-      :.72+.28*((u-.92)/.08);
-
+  var d=u<.55
+    ?.16*Math.pow(u/.55,1.7)
+    :u<.85
+      ?.16+.39*Math.pow((u-.55)/.30,1.4)
+      :.55+.45*Math.pow((u-.85)/.15,1.3);
   emojiDepth[i]=d;
-  emojiOffset[i*2]=Math.cos(a)*d;
-  emojiOffset[i*2+1]=Math.sin(a)*d;
+  emojiScatter[i*2]=(emojiHash(i+12000)<.5?-1:1)*d;
+  emojiScatter[i*2+1]=(emojiHash(i+16000)*2-1)*d*.12;
 }
 function emojiShape(kind) {
+  if(emojiShapes[kind])return emojiShapes[kind];
   var paths=[];
   function curve(fn,weight) { paths.push({fn:fn,weight:weight}); }
   function ring(x,y,rx,ry,weight) { curve(function(t){return [x+rx*Math.cos(t*emojiTau),y+ry*Math.sin(t*emojiTau)];},weight); }
@@ -553,14 +551,25 @@ function emojiShape(kind) {
     else {ring(-.35,-.27,.16,.21,.18);ring(.35,-.27,.16,.21,.18);}
     curve(function(t){var a=.16*Math.PI+t*.68*Math.PI;return [.56*Math.cos(a),.12+.43*Math.sin(a)];},.20);
   }
-  var total=paths.reduce(function(s,p){return s+p.weight;},0), out=new Float32Array(emojiN*2);
+  var total=paths.reduce(function(s,p){return s+p.weight;},0);
+  // Each point carries its position and signed normal/tangent offset.
+  var out=new Float32Array(emojiN*4);
   for(var i=0;i<emojiN;i++){
     var u=(i+.5)/emojiN*total,j=0;
-    while(j<paths.length-1 && u>=paths[j].weight) u-=paths[j++].weight;
-    var xy=paths[j].fn(u/paths[j].weight), a=emojiHash(i+8000)*emojiTau, d=.012*Math.sqrt(emojiHash(i+9000));
-    out[i*2]=xy[0]+Math.cos(a)*d;out[i*2+1]=xy[1]+Math.sin(a)*d;
+    while(j<paths.length-1 && u>=paths[j].weight)u-=paths[j++].weight;
+    var fn=paths[j].fn,t=u/paths[j].weight;
+    var xy=fn(t),lo=fn(Math.max(0,t-.001)),hi=fn(Math.min(1,t+.001));
+    var dx=hi[0]-lo[0],dy=hi[1]-lo[1],len=Math.hypot(dx,dy);
+    if(len<1e-7){dx=hi[0]-xy[0];dy=hi[1]-xy[1];len=Math.hypot(dx,dy);}
+    if(len<1e-7){dx=xy[0]-lo[0];dy=xy[1]-lo[1];len=Math.hypot(dx,dy);}
+    if(len<1e-7){dx=1;dy=0;len=1;}
+    dx/=len;dy/=len;
+    var n=emojiScatter[i*2],q=emojiScatter[i*2+1];
+    out[i*4]=xy[0];out[i*4+1]=xy[1];
+    out[i*4+2]=-dy*n+dx*q;
+    out[i*4+3]=dx*n+dy*q;
   }
-  return out;
+  return emojiShapes[kind]=out;
 }
 function emojiProgress(clock) { var f=Math.max(0,Math.min(1,(clock-emojiStart)/300));return f*f*(3-2*f); }
 function emojiSelect(kind,clock,playing) {
@@ -573,14 +582,27 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   if(!playing)emojiFrom=emojiTo;
 
   var f=emojiProgress(clock);
-  var r=metrics.r,t=metrics.t;
-  var b=Math.max(0,Math.min(1,metrics.drive||0));
-  var hit=Math.max(0,Math.min(1,metrics.punch||0));
+  var r=metrics.r;
+  var b=playing
+    ?Math.max(0,Math.min(1,metrics.drive||0))
+    :0;
+  var hit=playing
+    ?Math.max(0,Math.min(1,metrics.punch||0))
+    :0;
 
-  var thickness=emojiContourThickness/100;
-  var breath=1+.12*b+.08*hit;
-  var width=r*Math.min(.16,.105*thickness*breath);
-  var size=Math.max(.65,r*.009);
+  var thickness=Math.max(
+    .5,Math.min(1.5,emojiContourThickness/100)
+  );
+
+  // Stable narrow core.
+  var coreWidth=r*.115*(.75+.25*thickness)*
+    (1+.045*b+.055*hit);
+
+  // Wide dust cloud with a much stronger impact response.
+  var dustWidth=r*.235*thickness*
+    (1+.14*b+.95*hit);
+
+  var size=Math.max(.60,r*.0085);
 
   ctx.globalAlpha=1;
   ctx.globalCompositeOperation='lighter';
@@ -588,34 +610,33 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   emojiCounts.fill(0);
 
   for(var i=0;i<emojiN;i++){
-    var x=emojiFrom[i*2]+
-      (emojiTo[i*2]-emojiFrom[i*2])*f;
-
-    var y=emojiFrom[i*2+1]+
-      (emojiTo[i*2+1]-emojiFrom[i*2+1])*f;
-
+    var p=i*4;
+    var x=emojiFrom[p]+(emojiTo[p]-emojiFrom[p])*f;
+    var y=emojiFrom[p+1]+(emojiTo[p+1]-emojiFrom[p+1])*f;
+    var nx=emojiFrom[p+2]+(emojiTo[p+2]-emojiFrom[p+2])*f;
+    var ny=emojiFrom[p+3]+(emojiTo[p+3]-emojiFrom[p+3])*f;
     var u=Math.max(0,Math.min(1,(x+1)/2));
     var k=Math.round(u*(emojiColorBins-1));
-
-    emojiXY[i*2]=x*r+
-      emojiOffset[i*2]*width+
-      Math.sin(t*12+i)*b*r*.005;
-
-    emojiXY[i*2+1]=y*r+
-      emojiOffset[i*2+1]*width+
-      Math.cos(t*11+i)*b*r*.005;
+    var depth=emojiDepth[i];
+    var edge=Math.max(0,(depth-.16)/.84);
+    edge=edge*edge*(3-2*edge);
+    var spread=coreWidth+(dustWidth-coreWidth)*edge;
+    emojiXY[i*2]=x*r+nx*spread;
+    emojiXY[i*2+1]=y*r+ny*spread;
 
     emojiBins[k*emojiN+emojiCounts[k]++]=i;
   }
 
   for(var layer=0;layer<3;layer++){
     for(var k=0;k<emojiColorBins;k++){
-      var opacity=layer===0?.075+.025*hit:
-        layer===1?.58:.82;
+      var opacity=layer===0
+        ?.095+.025*hit
+        :layer===1
+          ?.72+.10*hit
+          :.86+.10*hit;
 
-      ctx.fillStyle=layer===2
-        ?'rgba(245,250,255,'+opacity+')'
-        :'rgba('+emojiColors[k]+','+opacity+')';
+      ctx.fillStyle=
+        'rgba('+emojiColors[k]+','+opacity+')';
 
       ctx.beginPath();
 
@@ -623,32 +644,44 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
         var i=emojiBins[k*emojiN+j];
         var depth=emojiDepth[i];
 
-        if(layer===0&&depth>.72)continue;
-        if(layer===2&&depth>.24)continue;
+        // Local soft illumination around the core.
+        if(layer===0&&depth>.38)continue;
+
+        // Fine colored core highlights and rare dust grains.
+        if(layer===2&&depth>.14&&
+          !(depth>.55&&i%4===0))continue;
 
         var x=emojiXY[i*2];
         var y=emojiXY[i*2+1];
         var dot;
 
         if(layer===0){
-          dot=size*2.3*(1-.55*depth);
+          dot=size*2.35*(1-.85*depth);
         }else if(layer===1){
-          dot=size*1.3*Math.pow(1-.72*depth,1.25);
+          // Gradual reduction in grain size toward the edge.
+          dot=size*1.20*
+            (1-.78*depth)*
+            (1-.32*depth);
+        }else if(depth>.55){
+          // Rare, small, bright peripheral grains.
+          dot=size*(.38+.18*(1-depth))*
+            (1+.12*hit);
         }else{
-          dot=size*.62*(1-.35*depth);
-
-          // Small directional highlight.
-          x-=size*.38;
-          y-=size*.48;
+          // Compact colored highlights.
+          dot=size*.72*(1-.45*depth);
+          x-=size*.22;
+          y-=size*.28;
         }
 
         ctx.moveTo(x+dot,y);
         ctx.arc(x,y,dot,0,emojiTau);
       }
+
       ctx.fill();
     }
   }
 }
+for(let kind=0;kind<6;kind++)emojiShape(kind);
 var emojiFigure = document.getElementById('emojiFigure');
 emojiFigure.onchange=function(){
   emojiSelect(
