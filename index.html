@@ -992,7 +992,7 @@ lowRise=lerp(lowRise,relative,1-Math.exp(-ms/450));lowFloor=lerp(lowFloor,low,1-
 function impactEnvelope(clock){return Math.pow(Math.max(0,1-(clock-lastImpact)/impactDuration),2)}
 // Same attack timestamps as the figure jump, shorter light release.
 function contourEnvelope(clock){
-  const fade=stamp=>Math.pow(Math.max(0,Math.min(1,1-(clock-stamp)/100)),2);
+  const fade=stamp=>Math.pow(Math.max(0,Math.min(1,1-Math.max(0,clock-stamp-22)/98)),1.5);
   return Math.max(fade(lastImpact),.5*fade(lastBeat));
 }
 
@@ -1947,7 +1947,7 @@ function fxFlowSpread(r,style,kick){
     1.8,
     r*.036
   )*style.cloud*
-    (1+1.15*kick);
+    (.48+1.67*kick);
 }
 
 function fxFlowDot(r,style){
@@ -1975,17 +1975,21 @@ function fxFlowPadding(r,style){
     );
 }
 
+function contourAccentRadius(r,size,style){
+  return emojiFX.flow?fxFlowDot(r,style)*3.3:size*3.3*style.glow;
+}
+
 // Shared palette-colored accent around dense projected points only.
 function drawContourAccent(ctx,r,size,style,flash){
   if(flash<=0)return;
-  const radius=emojiFX.flow?fxFlowDot(r,style)*1.65:size*1.65*style.glow;
-  const strength=flash*(emojiFX.max?.30:.46);
+  const radius=contourAccentRadius(r,size,style);
+  const strength=flash*(emojiFX.max?.68:.88);
   for(let k=0;k<emojiColorBins;k++){
     const count=emojiCounts[k];
     if(!count)continue;
     const rgb=emojiFX.rbw?fxRainbow[k%FX_COLORS]:emojiFlowColors[k];
     for(let pass=0;pass<2;pass++){
-      ctx.fillStyle='rgba('+rgb+','+strength*(pass===0?.32:.68)+')';
+      ctx.fillStyle='rgba('+rgb+','+strength*(pass===0?.36:.82)+')';
       ctx.beginPath();
       for(let j=0;j<count;j++){
         const i=emojiBins[k*emojiN+j],depth=emojiDepth[i];
@@ -3544,7 +3548,7 @@ function fitFXAbovePanel(ctx,r,size,space){
     ?fxFlowPadding(r,style)
     :0;
   const arcs=emojiFX.arcs?r*.048+3.8*style.arc*.5:0;
-  const padding=Math.max(glow,ticks,flow,arcs);
+  const padding=Math.max(glow,ticks,flow,arcs,contourAccentRadius(r,size,style)*1.25);
   const extent=Math.max(
     bottom+padding,
     bottom*(1+split)+chromaDot,
@@ -3670,9 +3674,9 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   var coreWidth=r*.115*(.75+.25*thickness)*
     (1+.045*b+.055*hit);
 
-  // Wide dust cloud with a much stronger impact response.
-  var dustWidth=r*.235*thickness*
-    (1+.14*b+.95*hit);
+  // Compact resting dust, with the original full-impact reach.
+  var dustWidth=Math.max(coreWidth,r*.235*thickness*
+    (.45+.14*b+1.50*hit));
 
   var spectralScale=playing?r*dotAmplitude/100:0;
   var minY=lerp(emojiFromBounds.min,emojiToBounds.min,f);
@@ -3741,7 +3745,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
     edge=edge*edge*(3-2*edge);
     var spread=coreWidth+(dustWidth-coreWidth)*edge;
     if(spectralScale>0){
-      spread+=spectralScale*emojiBandAt((y-minY)*yScale-1)*(.025+.225*edge);
+      spread+=spectralScale*emojiBandAt((y-minY)*yScale-1)*(.025+.225*edge*(.45+.55*hit));
     }
     var px=x*r+nx*spread;
     var py=y*r+ny*spread;
@@ -3874,7 +3878,8 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
       chromaMargin,
       tickMargin,
       flowMargin,
-      arcMargin
+      arcMargin,
+      contourAccentRadius(r,size,style)*1.25
     )+3;
 
     const availableX=Math.max(
