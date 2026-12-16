@@ -646,28 +646,29 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
       ctx.fillStyle = '#020306';
       ctx.fillRect(0,0,w,h);
       if(backdrop&&backdropAlpha>0){
-        const alpha=Math.max(0,Math.min(.35,backdropAlpha));
-        const smear=Math.min(w,h)*(.018+.045*alpha/.35);
-
+        const alpha=clamp(backdropAlpha,0,.85);
+        // A sharp first frame, then a short directional smear.
+        const smearMix=unit((1-alpha/.85)*2.2);
+        const smear=Math.min(w,h)*.045*smearMix;
         const dx=smear*.92;
         const dy=-smear*.39;
-
+        // Fixed cover crop prevents zoom pumping during the flash.
+        const margin=Math.min(w,h)*.045;
         const z=Math.max(
-          (w+2*Math.abs(dx))/backdrop.naturalWidth,
-          (h+2*Math.abs(dy))/backdrop.naturalHeight
+          (w+2*margin*.92)/backdrop.naturalWidth,
+          (h+2*margin*.39)/backdrop.naturalHeight
         );
-
         const iw=backdrop.naturalWidth*z;
         const ih=backdrop.naturalHeight*z;
         const x=(w-iw)/2,y=(h-ih)/2;
 
-        ctx.globalAlpha=alpha*.20;
+        ctx.globalAlpha=alpha*.24*smearMix;
         ctx.drawImage(backdrop,x-dx,y-dy,iw,ih);
 
-        ctx.globalAlpha=alpha*.25;
+        ctx.globalAlpha=alpha*.18*smearMix;
         ctx.drawImage(backdrop,x+dx*.5,y+dy*.5,iw,ih);
 
-        ctx.globalAlpha=alpha*.55;
+        ctx.globalAlpha=alpha*(1-.42*smearMix);
         ctx.drawImage(backdrop,x,y,iw,ih);
 
         ctx.globalAlpha=1;
@@ -905,7 +906,7 @@ function updateBackdrop(clock){
     backdropArmed=false;
     backdropReleaseAt=null;
     backdropPulseAt=now;
-    backdropPulsePeak=.35*target;
+    backdropPulsePeak=.48+.37*target;
   }
 
   backdropEnvelope=0;
@@ -914,32 +915,15 @@ function updateBackdrop(clock){
 
   var age=Math.max(0,now-backdropPulseAt);
 
-  // Main flash: 0–95 ms.
-  if(age<95){
-    var shape=age<10?
-      age/10:
-      Math.pow(1-(age-10)/85,2);
-
+  // Immediate peak, brief sharp hold, then a single 150 ms decay.
+  if(age<150){
+    var shape=age<24?1:Math.pow(1-(age-24)/126,1.65);
     backdropEnvelope=backdropPulsePeak*shape;
     return;
   }
 
-  // Dark interval: 95–145 ms.
-  // Optional weak second flash: 145–210 ms.
-  if(backdropPulsePeak>=.25&&age>=145&&age<210){
-    var second=age-145;
-    var shape=second<10?
-      second/10:
-      Math.pow(1-(second-10)/55,2);
-
-    backdropEnvelope=backdropPulsePeak*.38*shape;
-    return;
-  }
-
-  if(age>=210){
-    backdropPulseAt=null;
-    backdropPulsePeak=0;
-  }
+  backdropPulseAt=null;
+  backdropPulsePeak=0;
 }
 function releaseWake(){if(wake){wake.release().catch(function(){});wake=null}}
 async function keepAwake(){if(!playing||wake||!navigator.wakeLock||document.hidden)return;var token=epoch;try{var lock=await navigator.wakeLock.request('screen');if(token!==epoch||!playing||wake){await lock.release();return}wake=lock;lock.addEventListener('release',function(){if(wake===lock)wake=null})}catch(e){}}
