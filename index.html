@@ -1975,12 +1975,32 @@ function fxFlowPadding(r,style){
     );
 }
 
-// Lift opacity toward its ceiling without changing palette or point radius.
-function contourLight(alpha,flash,weight){
-  return alpha+(1-alpha)*fxUnit(flash)*weight;
+// Shared palette-colored accent around dense projected points only.
+function drawContourAccent(ctx,r,size,style,flash){
+  if(flash<=0)return;
+  const radius=emojiFX.flow?fxFlowDot(r,style)*1.65:size*1.65*style.glow;
+  const strength=flash*(emojiFX.max?.30:.46);
+  for(let k=0;k<emojiColorBins;k++){
+    const count=emojiCounts[k];
+    if(!count)continue;
+    const rgb=emojiFX.rbw?fxRainbow[k%FX_COLORS]:emojiFlowColors[k];
+    for(let pass=0;pass<2;pass++){
+      ctx.fillStyle='rgba('+rgb+','+strength*(pass===0?.32:.68)+')';
+      ctx.beginPath();
+      for(let j=0;j<count;j++){
+        const i=emojiBins[k*emojiN+j],depth=emojiDepth[i];
+        if(depth>.16)continue;
+        const rr=radius*(pass===0?1.25:.80)*(1-.55*depth)*(1-.42*fxUnit(emojiRearShade[i]));
+        const x=emojiXY[i*2],y=emojiXY[i*2+1];
+        ctx.moveTo(x+rr,y);
+        ctx.arc(x,y,rr,0,emojiTau);
+      }
+      ctx.fill();
+    }
+  }
 }
 
-function drawFXFlow(ctx,r,style,active,contourFlash){
+function drawFXFlow(ctx,r,style,active){
   const kick=active
     ?fxUnit(fxKick)
     :0;
@@ -2013,109 +2033,102 @@ function drawFXFlow(ctx,r,style,active,contourFlash){
         ?(.44+.10*drive+.14*kick)
         :(.74+.10*drive-.10*kick);
 
-      const split=pass===1&&contourFlash>0;
-      for(let group=0;group<(split?2:1);group++){
-        const opacity=fxAlpha(alpha);
-        ctx.fillStyle='rgba('+rgb+','+
-          (split&&group===1?contourLight(opacity,contourFlash,.60):opacity)+')';
-        ctx.beginPath();
+      ctx.fillStyle='rgba('+rgb+','+fxAlpha(alpha)+')';
+      ctx.beginPath();
+      for(let j=0;j<count;j++){
+        const i=emojiBins[k*emojiN+j];
 
-        for(let j=0;j<count;j++){
-          const i=emojiBins[k*emojiN+j];
+        const depth=emojiDepth[i];
 
-          const depth=emojiDepth[i];
-          if(split&&((depth<=.16)!==(group===1)))continue;
+        const rear=fxUnit(
+          emojiRearShade[i]
+        );
 
-          const rear=fxUnit(
-            emojiRearShade[i]
-          );
+        const x=emojiXY[i*2];
+        const y=emojiXY[i*2+1];
 
-          const x=emojiXY[i*2];
-          const y=emojiXY[i*2+1];
+        // Contour points retain dense micro-centers.
+        // Peripheral dust remains less concentrated.
+        const density=1-.55*depth;
 
-          // Contour points retain dense micro-centers.
-          // Peripheral dust remains less concentrated.
-          const density=1-.55*depth;
+        const shade=1-.35*rear;
 
-          const shade=1-.35*rear;
+        if(pass===0){
+          const particles=depth>.55
+            ?1
+            :depth>.16
+              ?2
+              :3;
 
-          if(pass===0){
-            const particles=depth>.55
-              ?1
-              :depth>.16
+          const localSpread=
+            spread*
+            (.72+.28*depth);
+
+          for(let n=0;n<particles;n++){
+            // Preserve both inner and outer particles
+            // even when the peripheral budget is reduced.
+            const satellite=particles===1
+              ?2
+              :particles===2&&n===1
                 ?2
-                :3;
+                :n;
 
-            const localSpread=
-              spread*
-              (.72+.28*depth);
+            const p=(
+              i*FX_FLOW_SATELLITES+
+              satellite
+            )*2;
 
-            for(let n=0;n<particles;n++){
-              // Preserve both inner and outer particles
-              // even when the peripheral budget is reduced.
-              const satellite=particles===1
-                ?2
-                :particles===2&&n===1
-                  ?2
-                  :n;
+            const px=x+
+              fxFlowOffsets[p]*
+              localSpread;
 
-              const p=(
-                i*FX_FLOW_SATELLITES+
-                satellite
-              )*2;
+            const py=y+
+              fxFlowOffsets[p+1]*
+              localSpread;
 
-              const px=x+
-                fxFlowOffsets[p]*
-                localSpread;
-
-              const py=y+
-                fxFlowOffsets[p+1]*
-                localSpread;
-
-              const rr=Math.max(
-                .30,
-                dot*
-                (.48-.075*satellite)*
-                density*
-                shade*
-                (1+.10*kick)
-              );
-
-              ctx.moveTo(px+rr,py);
-
-              ctx.arc(
-                px,py,rr,
-                0,FX_TAU
-              );
-            }
-
-          }else{
-            // A small luminous center, not the old large dot.
-            // The center contracts as its cloud opens.
             const rr=Math.max(
-              .34,
+              .30,
               dot*
-              (.76-.20*kick)*
+              (.48-.075*satellite)*
               density*
-              shade
+              shade*
+              (1+.10*kick)
             );
 
-            ctx.moveTo(x+rr,y);
+            ctx.moveTo(px+rr,py);
 
             ctx.arc(
-              x,y,rr,
+              px,py,rr,
               0,FX_TAU
             );
           }
-        }
 
-        ctx.fill();
+        }else{
+          // A small luminous center, not the old large dot.
+          // The center contracts as its cloud opens.
+          const rr=Math.max(
+            .34,
+            dot*
+            (.76-.20*kick)*
+            density*
+            shade
+          );
+
+          ctx.moveTo(x+rr,y);
+
+          ctx.arc(
+            x,y,rr,
+            0,FX_TAU
+          );
+        }
       }
+
+      ctx.fill();
     }
   }
 }
 
-function drawFXAttached(ctx,r,active,panelOpen,contourFlash){
+function drawFXAttached(ctx,r,active,panelOpen){
   if(
     !emojiFX.flow&&
     !emojiFX.arcs&&
@@ -2141,7 +2154,7 @@ function drawFXAttached(ctx,r,active,panelOpen,contourFlash){
     // FLOW: projected micro-particle clouds.
     if(emojiFX.flow){
       drawFXFlow(
-        ctx,r,style,active,contourFlash
+        ctx,r,style,active
       );
     }
 
@@ -3936,7 +3949,8 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
 
   drawFXChroma(ctx,r,size);
   const contourFlash=playing&&emojiFX.contour?fxUnit(metrics.contourFlash||0):0;
-  drawFXAttached(ctx,r,playing,Number.isFinite(metrics.fxPanelBottom),contourFlash);
+  drawContourAccent(ctx,r,size,style,contourFlash);
+  drawFXAttached(ctx,r,playing,Number.isFinite(metrics.fxPanelBottom));
 
   if(emojiFX.flow)return;
 
@@ -3954,86 +3968,79 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
         ?fxRainbow[k%FX_COLORS]
         :emojiFlowColors[k];
 
-      const split=layer>0&&contourFlash>0;
-      for(let group=0;group<(split?2:1);group++){
-        const alpha=emojiFX.max?fxAlpha(opacity):opacity;
-        ctx.fillStyle='rgba('+rgb+','+
-          (split&&group===1?contourLight(alpha,contourFlash,layer===2?.60:.25):alpha)+')';
-        ctx.beginPath();
+      ctx.fillStyle='rgba('+rgb+','+(emojiFX.max?fxAlpha(opacity):opacity)+')';
+      ctx.beginPath();
+      for(var j=0;j<emojiCounts[k];j++){
+        var i=emojiBins[k*emojiN+j];
+        var depth=emojiDepth[i];
 
-        for(var j=0;j<emojiCounts[k];j++){
-          var i=emojiBins[k*emojiN+j];
-          var depth=emojiDepth[i];
-          if(split&&((depth<=.16)!==(group===1)))continue;
+        // Stable luminous accents inside the dense contour.
+        var nucleus=depth<=.16&&i%5===0;
 
-          // Stable luminous accents inside the dense contour.
-          var nucleus=depth<=.16&&i%5===0;
+        if(layer===0&&depth>.38)continue;
 
-          if(layer===0&&depth>.38)continue;
+        if(layer===2&&!nucleus&&depth>.14&&
+          !(depth>.55&&i%4===0))continue;
 
-          if(layer===2&&!nucleus&&depth>.14&&
-            !(depth>.55&&i%4===0))continue;
+        var x=emojiXY[i*2];
+        var y=emojiXY[i*2+1];
+        var dot;
 
-          var x=emojiXY[i*2];
-          var y=emojiXY[i*2+1];
-          var dot;
+        if(layer===0){
+          dot=size*2.35*(1-.85*depth);
 
-          if(layer===0){
-            dot=size*2.35*(1-.85*depth);
+          if(!nucleus)dot*=.78;
 
-            if(!nucleus)dot*=.78;
+        }else if(layer===1){
+          dot=size*1.20*
+            (1-.78*depth)*
+            (1-.32*depth);
 
-          }else if(layer===1){
-            dot=size*1.20*
-              (1-.78*depth)*
-              (1-.32*depth);
-
-            if(nucleus){
-              dot*=1.30+.12*hit;
-            }
-
-          }else if(depth>.55){
-            dot=size*(.38+.18*(1-depth))*
-              (1+.12*hit);
-
-          }else if(nucleus){
-            dot=size*(.96+.10*hit)*
-              (1-.35*depth);
-
-            x-=size*.16;
-            y-=size*.20;
-
-          }else{
-            dot=size*.62*(1-.45*depth);
-            x-=size*.22;
-            y-=size*.28;
+          if(nucleus){
+            dot*=1.30+.12*hit;
           }
 
-          if(layer===0){
-            dot*=style.glow;
-          }else if(depth<.38){
-            dot*=style.core;
-          }else if(emojiFX.max){
-            dot*=1.18;
-          }
+        }else if(depth>.55){
+          dot=size*(.38+.18*(1-depth))*
+            (1+.12*hit);
 
-          if(volumeMix>0){
-            const rear=emojiRearShade[i];
+        }else if(nucleus){
+          dot=size*(.96+.10*hit)*
+            (1-.35*depth);
 
-            const soften=layer===0
-              ?.30
-              :layer===1
-                ?.42
-                :.52;
+          x-=size*.16;
+          y-=size*.20;
 
-            dot*=1-soften*rear;
-          }
-          ctx.moveTo(x+dot,y);
-          ctx.arc(x,y,dot,0,emojiTau);
+        }else{
+          dot=size*.62*(1-.45*depth);
+          x-=size*.22;
+          y-=size*.28;
         }
 
-        ctx.fill();
+        if(layer===0){
+          dot*=style.glow;
+        }else if(depth<.38){
+          dot*=style.core;
+        }else if(emojiFX.max){
+          dot*=1.18;
+        }
+
+        if(volumeMix>0){
+          const rear=emojiRearShade[i];
+
+          const soften=layer===0
+            ?.30
+            :layer===1
+              ?.42
+              :.52;
+
+          dot*=1-soften*rear;
+        }
+        ctx.moveTo(x+dot,y);
+        ctx.arc(x,y,dot,0,emojiTau);
       }
+
+      ctx.fill();
     }
   }
 }
