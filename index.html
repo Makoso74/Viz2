@@ -437,7 +437,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 @media(max-height:400px){
   .effectsGrid{
     grid-template-columns:
-      repeat(11,minmax(0,1fr));
+      repeat(12,minmax(0,1fr));
   }
 }
 
@@ -523,6 +523,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
     <button type="button" data-fx="ticks" aria-pressed="false">Ticks</button>
     <button type="button" data-fx="rift" aria-pressed="false">Rift</button>
     <button type="button" data-fx="rbw" aria-pressed="false">RBW</button>
+    <button type="button" data-fx="contour" aria-pressed="true">Контур</button>
   </div>
 </div>
 </div>
@@ -1197,7 +1198,8 @@ const emojiFX={
   flow:false,
   ticks:false,
   rift:false,
-  rbw:false
+  rbw:false,
+  contour:true
 };
 
 const FX_TAU=Math.PI*2;
@@ -3933,7 +3935,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   }
 
   drawFXChroma(ctx,r,size);
-  const contourFlash=playing?fxUnit(metrics.contourFlash||0):0;
+  const contourFlash=playing&&emojiFX.contour?fxUnit(metrics.contourFlash||0):0;
   drawFXAttached(ctx,r,playing,Number.isFinite(metrics.fxPanelBottom),contourFlash);
 
   if(emojiFX.flow)return;
