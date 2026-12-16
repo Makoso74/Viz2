@@ -32,6 +32,7 @@ html,body,#c{background:#020206}
 .ui.hide{visibility:hidden}
 button,.btn{font:600 13px system-ui;padding:8px 14px;border-radius:8px;border:1px solid #38415b;color:#e4ecff;cursor:pointer}
 button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccff;outline-offset:-2px}
+#c.pointer-focus:focus{outline:none}
 .fn,.tm{font-size:12px;color:#b8c6e3}
 .prog input{min-width:0}
 .row{flex-wrap:wrap}
@@ -4403,6 +4404,12 @@ function toggleControls(){
     hideUI();
   }
 }
+function setCanvasPointerFocus(){c.classList.add('pointer-focus');}
+document.addEventListener('pointerdown',setCanvasPointerFocus,true);
+document.addEventListener('touchstart',setCanvasPointerFocus,{capture:true,passive:true});
+document.addEventListener('keydown',function(e){
+  if(!e.metaKey&&!e.ctrlKey&&!e.altKey&&['Tab','Enter',' ','Escape','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key))c.classList.remove('pointer-focus');
+},true);
 c.addEventListener('click', toggleControls);
 c.addEventListener('keydown', function (e) {
   if (e.key === 'Enter' || e.key === ' ') {
