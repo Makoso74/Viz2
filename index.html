@@ -542,6 +542,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
     <option value="contour">Толщина</option>
     <option value="amplitude">Амплитуда</option>
     <option value="flash">Вспышка</option>
+    <option value="photo">Яркость фото</option>
   </select>
 
   <input id="visualRangeInput"
@@ -656,8 +657,12 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
       if ('filter' in ctx) ctx.filter = 'none';
       ctx.fillStyle = '#020306';
       ctx.fillRect(0,0,w,h);
-      if(backdrop&&backdropAlpha>0){
+      if(backdrop&&backdropAlpha>0&&backdropBrightness>0){
         const alpha=clamp(backdropAlpha,0,.85);
+        // Preserve the original envelope and smear; adjust only compositing opacity.
+        const photoOpacity=a=>backdropBrightness===25?a:
+          backdropBrightness<25?a*backdropBrightness/25:
+          1-Math.pow(1-a,1+(backdropBrightness-25)/100);
         // A sharp first frame, then a short directional smear.
         const smearMix=unit((1-alpha/.85)*2.2);
         const smear=Math.min(w,h)*.045*smearMix;
@@ -673,13 +678,13 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
         const ih=backdrop.naturalHeight*z;
         const x=(w-iw)/2,y=(h-ih)/2;
 
-        ctx.globalAlpha=alpha*.24*smearMix;
+        ctx.globalAlpha=photoOpacity(alpha*.24*smearMix);
         ctx.drawImage(backdrop,x-dx,y-dy,iw,ih);
 
-        ctx.globalAlpha=alpha*.18*smearMix;
+        ctx.globalAlpha=photoOpacity(alpha*.18*smearMix);
         ctx.drawImage(backdrop,x+dx*.5,y+dy*.5,iw,ih);
 
-        ctx.globalAlpha=alpha*(1-.42*smearMix);
+        ctx.globalAlpha=photoOpacity(alpha*(1-.42*smearMix));
         ctx.drawImage(backdrop,x,y,iw,ih);
 
         ctx.globalAlpha=1;
@@ -1021,7 +1026,8 @@ function resetVisual(){
 }
 var emojiContourThickness=100,
     dotAmplitude=100,
-    haloFlashStrength=100;
+    haloFlashStrength=100,
+    backdropBrightness=25;
 var emojiAuto=false;
 var emojiAutoAudio=null;
 var emojiAutoLastTime=null;
@@ -1029,8 +1035,8 @@ var emojiAutoSince=null;
 var emojiAutoHistory=[];
 var autoExcludedFigures=new Set();
 
-function normalizeVisualRange(value,min,max){
-  if(!Number.isFinite(value))return 100;
+function normalizeVisualRange(value,min,max,fallback=100){
+  if(!Number.isFinite(value))return fallback;
   return Math.max(min,Math.min(max,Math.round(value/5)*5));
 }
 
@@ -1044,6 +1050,7 @@ function setting(){
         emojiContourThickness,
         dotAmplitude,
         haloFlashStrength,
+        backdropBrightness,
         emoji3D,
         emojiAuto,
         autoExcludedFigures:[...autoExcludedFigures],
@@ -5114,6 +5121,7 @@ try{
     emojiContourThickness=normalizeVisualRange(saved.emojiContourThickness,50,150);
     dotAmplitude=normalizeVisualRange(saved.dotAmplitude,0,200);
     haloFlashStrength=normalizeVisualRange(saved.haloFlashStrength,0,100);
+    backdropBrightness=normalizeVisualRange(saved.backdropBrightness,0,100,25);
     emoji3D=saved.emoji3D===true;
     emojiAuto=saved.emojiAuto===true;
     autoExcludedFigures=normalizeAutoExcluded(saved.autoExcludedFigures);
@@ -5156,6 +5164,14 @@ function bindCombinedVisualRange(){
       label:'Вспышка ореола',
       get:()=>haloFlashStrength,
       set:value=>{haloFlashStrength=value;}
+    },
+
+    photo:{
+      min:0,
+      max:100,
+      label:'Яркость фото',
+      get:()=>backdropBrightness,
+      set:value=>{backdropBrightness=value;}
     }
   };
 
