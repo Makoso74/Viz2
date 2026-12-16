@@ -448,6 +448,12 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   }
 }
 #bot{touch-action:pan-y}
+#autoFigureSettings{min-width:0;padding:4px;background:rgba(10,12,20,.65);border-radius:8px}
+#autoFigureSettings[hidden]{display:none}
+#autoFigureList{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 6px;max-height:min(180px,25dvh);overflow:auto;touch-action:pan-y}
+#autoFigureList label{display:flex;align-items:center;gap:6px;min-width:0;min-height:30px;font-size:12px;color:#f2f5ff;overflow-wrap:anywhere}
+#autoFigureList input{flex:none;accent-color:#55d9ff}
+#autoFigureSettings .row{justify-content:space-between;margin-bottom:4px}
 </style>
 </head>
 <body>
@@ -495,6 +501,11 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 <button id="emojiAutoToggle" type="button"
   aria-label="Автоматический выбор фигуры"
   aria-pressed="false">AUTO</button>
+<button id="autoFigureToggle" type="button" aria-label="Фигуры AUTO" aria-expanded="false" aria-controls="autoFigureSettings">⚙</button>
+</div>
+<div id="autoFigureSettings" hidden>
+  <div class="row"><span>Фигуры AUTO</span><button id="autoFigureAll" type="button">Выбрать все</button></div>
+  <div id="autoFigureList" role="group" aria-label="Разрешённые фигуры AUTO"></div>
 </div>
 <div id="emojiEffects"
      role="group"
@@ -1016,6 +1027,7 @@ var emojiAutoAudio=null;
 var emojiAutoLastTime=null;
 var emojiAutoSince=null;
 var emojiAutoHistory=[];
+var autoExcludedFigures=new Set();
 
 function normalizeVisualRange(value,min,max){
   if(!Number.isFinite(value))return 100;
@@ -1034,6 +1046,7 @@ function setting(){
         haloFlashStrength,
         emoji3D,
         emojiAuto,
+        autoExcludedFigures:[...autoExcludedFigures],
         effects:emojiFX
       })
     );
@@ -4000,6 +4013,63 @@ for(let kind=0;kind<6;kind++)emojiShape(kind);
 var emojiFigure=document.getElementById('emojiFigure');
 var emojiNext=document.getElementById('emojiNext');
 var emojiAutoToggle=document.getElementById('emojiAutoToggle');
+const autoCatalog=Array.from(emojiFigure.options,option=>({id:Number(option.value),label:option.textContent}));
+const autoIds=autoCatalog.map(item=>item.id);
+const autoFigureToggle=document.getElementById('autoFigureToggle');
+const autoFigureSettings=document.getElementById('autoFigureSettings');
+const autoFigureList=document.getElementById('autoFigureList');
+const autoFigureAll=document.getElementById('autoFigureAll');
+const autoChecks=new Map();
+
+function normalizeAutoExcluded(value){
+  const excluded=new Set(Array.isArray(value)?value.filter(id=>autoIds.includes(id)):[]);
+  if(excluded.size===autoIds.length)excluded.clear();
+  return excluded;
+}
+
+function syncAutoFigures(){
+  const count=autoIds.length-autoExcludedFigures.size;
+  autoFigureToggle.textContent='⚙ '+count+'/'+autoIds.length;
+  autoFigureAll.disabled=count===autoIds.length;
+  for(const [id,input] of autoChecks){
+    input.checked=!autoExcludedFigures.has(id);
+    input.disabled=input.checked&&count===1;
+  }
+}
+
+function ensureAutoFigure(){
+  if(!emojiAuto||!autoExcludedFigures.has(emojiChoice))return;
+  const allowed=autoIds.filter(id=>!autoExcludedFigures.has(id));
+  if(allowed.length)selectEmojiFigure(allowed[Math.floor(Math.random()*allowed.length)]);
+}
+
+function applyAutoFigures(){
+  syncAutoFigures();
+  ensureAutoFigure();
+  setting();
+}
+
+for(const item of autoCatalog){
+  const label=document.createElement('label');
+  const input=document.createElement('input');
+  input.type='checkbox';
+  label.append(input,document.createTextNode(item.label));
+  autoFigureList.append(label);
+  autoChecks.set(item.id,input);
+  input.addEventListener('change',function(){
+    if(input.checked)autoExcludedFigures.delete(item.id);
+    else if(autoIds.length-autoExcludedFigures.size>1)autoExcludedFigures.add(item.id);
+    applyAutoFigures();
+  });
+}
+autoFigureAll.addEventListener('click',function(){
+  autoExcludedFigures.clear();
+  applyAutoFigures();
+});
+autoFigureToggle.addEventListener('click',function(){
+  autoFigureSettings.hidden=!autoFigureSettings.hidden;
+  autoFigureToggle.setAttribute('aria-expanded',String(!autoFigureSettings.hidden));
+});
 
 function resetEmojiAuto(){
   emojiAutoAudio=null;
@@ -4008,7 +4078,7 @@ function resetEmojiAuto(){
 }
 
 function selectEmojiFigure(kind,clock=performance.now()){
-  if(!Number.isInteger(kind)||kind<0||kind>=36)
+  if(!autoIds.includes(kind))
     return false;
 
   if(kind!==emojiChoice){
@@ -4036,12 +4106,21 @@ function selectEmojiFigure(kind,clock=performance.now()){
 }
 
 emojiFigure.onchange=function(){
-  selectEmojiFigure(Number(emojiFigure.value));
+  selectManualFigure(Number(emojiFigure.value));
 };
 
 emojiNext.addEventListener('click',function(){
-  selectEmojiFigure((emojiChoice+1)%36);
+  selectManualFigure(autoIds[(autoIds.indexOf(emojiChoice)+1)%autoIds.length]);
 });
+
+function selectManualFigure(kind){
+  if(emojiAuto&&autoExcludedFigures.has(kind)){
+    emojiAuto=false;
+    syncEmojiAuto();
+    setting();
+  }
+  selectEmojiFigure(kind);
+}
 
 function syncEmojiAuto(){
   emojiAutoToggle.setAttribute(
@@ -4054,6 +4133,7 @@ emojiAutoToggle.addEventListener('click',function(){
   emojiAuto=!emojiAuto;
   resetEmojiAuto();
   syncEmojiAuto();
+  ensureAutoFigure();
   setting();
 });
 
@@ -4079,7 +4159,11 @@ function pickEmojiAuto(bd){
     ?0
     :mid>=high?1:2;
 
-  const pool=emojiAutoPools[poolIndex];
+  const eligible=id=>id!==emojiChoice&&autoIds.includes(id)&&!autoExcludedFigures.has(id);
+  const preferred=emojiAutoPools[poolIndex].filter(eligible);
+  const unclassified=autoIds.filter(id=>!emojiAutoPools.some(pool=>pool.includes(id))&&eligible(id));
+  const pool=preferred.concat(unclassified);
+  if(!pool.length)pool.push(...autoIds.filter(eligible));
 
   // Prefer alternating between the two catalog groups.
   const preferEmoji=emojiChoice>=6;
@@ -4112,7 +4196,7 @@ function pickEmojiAuto(bd){
 }
 
 function updateEmojiAuto(bd,clock,elapsed,beat){
-  if(!emojiAuto||!playing||transportDirect||!audio)
+  if(!emojiAuto||!playing||transportDirect||!audio||autoIds.length-autoExcludedFigures.size<=1)
     return;
 
   const time=audio.currentTime;
@@ -5032,6 +5116,7 @@ try{
     haloFlashStrength=normalizeVisualRange(saved.haloFlashStrength,0,100);
     emoji3D=saved.emoji3D===true;
     emojiAuto=saved.emojiAuto===true;
+    autoExcludedFigures=normalizeAutoExcluded(saved.autoExcludedFigures);
     if(saved.effects&&
        typeof saved.effects==='object'){
       for(const key of Object.keys(emojiFX)){
@@ -5127,6 +5212,8 @@ bindCombinedVisualRange();
 emojiDepthMix=emoji3D?1:0;
 syncEmojiEffects();
 syncEmojiAuto();
+syncAutoFigures();
+ensureAutoFigure();
 updateFXPanelBounds();
 resize();
 if(typeof ResizeObserver==='function'){
