@@ -590,7 +590,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   const fract=v=>v-Math.floor(v);
   const hash=n=>fract(Math.sin(n*127.1+311.7)*43758.5453);
 
-  function drawScene({ctx,w,h,time=0,bass=0,energy=0,hit=0,spectrum,scale=1,intensity=1,backdropAlpha=0,clock,emojiTime=time}, active) {
+  function drawScene({ctx,w,h,time=0,bass=0,energy=0,hit=0,spectrum,scale=1,intensity=1,backdropAlpha=0,contourHit=0,clock,emojiTime=time}, active) {
     if (!ctx || !Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return;
     const s = Math.min(w,h), t = clamp(time,0,1e9);
     const b = unit(bass), e = unit(energy), k = unit(hit);
@@ -848,7 +848,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
           ctx.fill();
         }
       }
-      drawEmojiCenter(ctx,{r,t:emojiTime,drive,punch,fxFitX,fxFitY,fxPanelBottom},clock,active);
+      drawEmojiCenter(ctx,{r,t:emojiTime,drive,punch,contourFlash:active?unit(contourHit*gain):0,fxFitX,fxFitY,fxPanelBottom},clock,active);
     } finally {
       ctx.restore();
       // Canvas paths are not part of the save/restore stack.
@@ -989,6 +989,11 @@ if(armed&&low>.001&&relative>threshold&&low>lowValley*1.25&&clock-lastImpact>=14
 lowRise=lerp(lowRise,relative,1-Math.exp(-ms/450));lowFloor=lerp(lowFloor,low,1-Math.exp(-ms/350));lowPrev=low;
 }
 function impactEnvelope(clock){return Math.pow(Math.max(0,1-(clock-lastImpact)/impactDuration),2)}
+// Same attack timestamps as the figure jump, shorter light release.
+function contourEnvelope(clock){
+  const fade=stamp=>Math.pow(Math.max(0,Math.min(1,1-(clock-stamp)/100)),2);
+  return Math.max(fade(lastImpact),.5*fade(lastBeat));
+}
 
 var emojiBandLevels=new Float32Array(24);
 function updateEmojiBands(freq,hz,ms){
@@ -1968,7 +1973,12 @@ function fxFlowPadding(r,style){
     );
 }
 
-function drawFXFlow(ctx,r,style,active){
+// Lift opacity toward its ceiling without changing palette or point radius.
+function contourLight(alpha,flash,weight){
+  return alpha+(1-alpha)*fxUnit(flash)*weight;
+}
+
+function drawFXFlow(ctx,r,style,active,contourFlash){
   const kick=active
     ?fxUnit(fxKick)
     :0;
@@ -2001,106 +2011,109 @@ function drawFXFlow(ctx,r,style,active){
         ?(.44+.10*drive+.14*kick)
         :(.74+.10*drive-.10*kick);
 
-      ctx.fillStyle=
-        'rgba('+rgb+','+
-        fxAlpha(alpha)+')';
+      const split=pass===1&&contourFlash>0;
+      for(let group=0;group<(split?2:1);group++){
+        const opacity=fxAlpha(alpha);
+        ctx.fillStyle='rgba('+rgb+','+
+          (split&&group===1?contourLight(opacity,contourFlash,.60):opacity)+')';
+        ctx.beginPath();
 
-      ctx.beginPath();
+        for(let j=0;j<count;j++){
+          const i=emojiBins[k*emojiN+j];
 
-      for(let j=0;j<count;j++){
-        const i=emojiBins[k*emojiN+j];
+          const depth=emojiDepth[i];
+          if(split&&((depth<=.16)!==(group===1)))continue;
 
-        const depth=emojiDepth[i];
+          const rear=fxUnit(
+            emojiRearShade[i]
+          );
 
-        const rear=fxUnit(
-          emojiRearShade[i]
-        );
+          const x=emojiXY[i*2];
+          const y=emojiXY[i*2+1];
 
-        const x=emojiXY[i*2];
-        const y=emojiXY[i*2+1];
+          // Contour points retain dense micro-centers.
+          // Peripheral dust remains less concentrated.
+          const density=1-.55*depth;
 
-        // Contour points retain dense micro-centers.
-        // Peripheral dust remains less concentrated.
-        const density=1-.55*depth;
+          const shade=1-.35*rear;
 
-        const shade=1-.35*rear;
-
-        if(pass===0){
-          const particles=depth>.55
-            ?1
-            :depth>.16
-              ?2
-              :3;
-
-          const localSpread=
-            spread*
-            (.72+.28*depth);
-
-          for(let n=0;n<particles;n++){
-            // Preserve both inner and outer particles
-            // even when the peripheral budget is reduced.
-            const satellite=particles===1
-              ?2
-              :particles===2&&n===1
+          if(pass===0){
+            const particles=depth>.55
+              ?1
+              :depth>.16
                 ?2
-                :n;
+                :3;
 
-            const p=(
-              i*FX_FLOW_SATELLITES+
-              satellite
-            )*2;
+            const localSpread=
+              spread*
+              (.72+.28*depth);
 
-            const px=x+
-              fxFlowOffsets[p]*
-              localSpread;
+            for(let n=0;n<particles;n++){
+              // Preserve both inner and outer particles
+              // even when the peripheral budget is reduced.
+              const satellite=particles===1
+                ?2
+                :particles===2&&n===1
+                  ?2
+                  :n;
 
-            const py=y+
-              fxFlowOffsets[p+1]*
-              localSpread;
+              const p=(
+                i*FX_FLOW_SATELLITES+
+                satellite
+              )*2;
 
+              const px=x+
+                fxFlowOffsets[p]*
+                localSpread;
+
+              const py=y+
+                fxFlowOffsets[p+1]*
+                localSpread;
+
+              const rr=Math.max(
+                .30,
+                dot*
+                (.48-.075*satellite)*
+                density*
+                shade*
+                (1+.10*kick)
+              );
+
+              ctx.moveTo(px+rr,py);
+
+              ctx.arc(
+                px,py,rr,
+                0,FX_TAU
+              );
+            }
+
+          }else{
+            // A small luminous center, not the old large dot.
+            // The center contracts as its cloud opens.
             const rr=Math.max(
-              .30,
+              .34,
               dot*
-              (.48-.075*satellite)*
+              (.76-.20*kick)*
               density*
-              shade*
-              (1+.10*kick)
+              shade
             );
 
-            ctx.moveTo(px+rr,py);
+            ctx.moveTo(x+rr,y);
 
             ctx.arc(
-              px,py,rr,
+              x,y,rr,
               0,FX_TAU
             );
           }
-
-        }else{
-          // A small luminous center, not the old large dot.
-          // The center contracts as its cloud opens.
-          const rr=Math.max(
-            .34,
-            dot*
-            (.76-.20*kick)*
-            density*
-            shade
-          );
-
-          ctx.moveTo(x+rr,y);
-
-          ctx.arc(
-            x,y,rr,
-            0,FX_TAU
-          );
         }
-      }
 
-      ctx.fill();
+        ctx.fill();
+      }
     }
   }
 }
 
-function drawFXAttached(ctx,r,active,panelOpen){
+function drawFXAttached(ctx,r,active,panelOpen,contourFlash){
   if(
     !emojiFX.flow&&
     !emojiFX.arcs&&
@@ -2126,7 +2139,7 @@ function drawFXAttached(ctx,r,active,panelOpen){
     // FLOW: projected micro-particle clouds.
     if(emojiFX.flow){
       drawFXFlow(
-        ctx,r,style,active
+        ctx,r,style,active,contourFlash
       );
     }
 
@@ -3920,7 +3933,8 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   }
 
   drawFXChroma(ctx,r,size);
-  drawFXAttached(ctx,r,playing,Number.isFinite(metrics.fxPanelBottom));
+  const contourFlash=playing?fxUnit(metrics.contourFlash||0):0;
+  drawFXAttached(ctx,r,playing,Number.isFinite(metrics.fxPanelBottom),contourFlash);
 
   if(emojiFX.flow)return;
 
@@ -3938,82 +3952,86 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
         ?fxRainbow[k%FX_COLORS]
         :emojiFlowColors[k];
 
-      ctx.fillStyle='rgba('+rgb+','+
-        (emojiFX.max?fxAlpha(opacity):opacity)+')';
+      const split=layer>0&&contourFlash>0;
+      for(let group=0;group<(split?2:1);group++){
+        const alpha=emojiFX.max?fxAlpha(opacity):opacity;
+        ctx.fillStyle='rgba('+rgb+','+
+          (split&&group===1?contourLight(alpha,contourFlash,layer===2?.60:.25):alpha)+')';
+        ctx.beginPath();
 
-      ctx.beginPath();
+        for(var j=0;j<emojiCounts[k];j++){
+          var i=emojiBins[k*emojiN+j];
+          var depth=emojiDepth[i];
+          if(split&&((depth<=.16)!==(group===1)))continue;
 
-      for(var j=0;j<emojiCounts[k];j++){
-        var i=emojiBins[k*emojiN+j];
-        var depth=emojiDepth[i];
+          // Stable luminous accents inside the dense contour.
+          var nucleus=depth<=.16&&i%5===0;
 
-        // Stable luminous accents inside the dense contour.
-        var nucleus=depth<=.16&&i%5===0;
+          if(layer===0&&depth>.38)continue;
 
-        if(layer===0&&depth>.38)continue;
+          if(layer===2&&!nucleus&&depth>.14&&
+            !(depth>.55&&i%4===0))continue;
 
-        if(layer===2&&!nucleus&&depth>.14&&
-          !(depth>.55&&i%4===0))continue;
+          var x=emojiXY[i*2];
+          var y=emojiXY[i*2+1];
+          var dot;
 
-        var x=emojiXY[i*2];
-        var y=emojiXY[i*2+1];
-        var dot;
+          if(layer===0){
+            dot=size*2.35*(1-.85*depth);
 
-        if(layer===0){
-          dot=size*2.35*(1-.85*depth);
+            if(!nucleus)dot*=.78;
 
-          if(!nucleus)dot*=.78;
+          }else if(layer===1){
+            dot=size*1.20*
+              (1-.78*depth)*
+              (1-.32*depth);
 
-        }else if(layer===1){
-          dot=size*1.20*
-            (1-.78*depth)*
-            (1-.32*depth);
+            if(nucleus){
+              dot*=1.30+.12*hit;
+            }
 
-          if(nucleus){
-            dot*=1.30+.12*hit;
+          }else if(depth>.55){
+            dot=size*(.38+.18*(1-depth))*
+              (1+.12*hit);
+
+          }else if(nucleus){
+            dot=size*(.96+.10*hit)*
+              (1-.35*depth);
+
+            x-=size*.16;
+            y-=size*.20;
+
+          }else{
+            dot=size*.62*(1-.45*depth);
+            x-=size*.22;
+            y-=size*.28;
           }
 
-        }else if(depth>.55){
-          dot=size*(.38+.18*(1-depth))*
-            (1+.12*hit);
+          if(layer===0){
+            dot*=style.glow;
+          }else if(depth<.38){
+            dot*=style.core;
+          }else if(emojiFX.max){
+            dot*=1.18;
+          }
 
-        }else if(nucleus){
-          dot=size*(.96+.10*hit)*
-            (1-.35*depth);
+          if(volumeMix>0){
+            const rear=emojiRearShade[i];
 
-          x-=size*.16;
-          y-=size*.20;
+            const soften=layer===0
+              ?.30
+              :layer===1
+                ?.42
+                :.52;
 
-        }else{
-          dot=size*.62*(1-.45*depth);
-          x-=size*.22;
-          y-=size*.28;
+            dot*=1-soften*rear;
+          }
+          ctx.moveTo(x+dot,y);
+          ctx.arc(x,y,dot,0,emojiTau);
         }
 
-        if(layer===0){
-          dot*=style.glow;
-        }else if(depth<.38){
-          dot*=style.core;
-        }else if(emojiFX.max){
-          dot*=1.18;
-        }
-
-        if(volumeMix>0){
-          const rear=emojiRearShade[i];
-
-          const soften=layer===0
-            ?.30
-            :layer===1
-              ?.42
-              :.52;
-
-          dot*=1-soften*rear;
-        }
-        ctx.moveTo(x+dot,y);
-        ctx.arc(x,y,dot,0,emojiTau);
+        ctx.fill();
       }
-
-      ctx.fill();
     }
   }
 }
@@ -5110,6 +5128,7 @@ function loop(){
   drawScene({
     ctx,w:c.clientWidth,h:c.clientHeight,time:audio.currentTime,bass:bassSm,energy:energySm,
     hit:Math.max(impactEnvelope(clock),Math.max(0,1-(clock-lastBeat)/165)*.5),
+    contourHit:contourEnvelope(clock),
     spectrum:freqBuf,scale:figScaleSm,intensity:ampSm,backdropAlpha:backdropEnvelope,clock
   },true);
 }
