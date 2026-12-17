@@ -475,7 +475,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 <div class="vizMenu">
 <div class="row">
 <label class="btn">Файл<input type="file" id="fi" accept="audio/*,.mp3,.m4a,.wav"></label>
-<button id="backdropPick" type="button">Фон</button><input id="backdropInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden><span id="backdropStatus" role="status" aria-live="polite"></span><select id="emojiFigure" aria-label="Фигура эмодзи"><optgroup label="Эмодзи"><option value="0">🙂 Улыбка</option><option value="1">😎 В очках</option><option value="2">😻 Влюблённый</option><option value="3">❤️ Сердце</option><option value="4">⭐ Звезда</option><option value="5">🔥 Огонь</option></optgroup><optgroup label="Геометрия">
+<button id="backdropPick" type="button">Фон</button><input id="backdropInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden><span id="backdropStatus" role="status" aria-live="polite"></span><select id="emojiFigure" aria-label="Фигура эмодзи"><optgroup label="Эмодзи"><option value="0">🙂 Улыбка</option><option value="1">😎 В очках</option><option value="2">😻 Влюблённый</option><option value="3">❤️ Сердце</option><option value="4">⭐ Звезда</option><option value="5">🔥 Огонь</option><option value="36">🤩 Звёздные глаза</option><option value="37">👍 Палец вверх</option><option value="38">🚀 Ракета</option><option value="39">😈 Дьявол</option><option value="40">☠️ Череп и кости</option><option value="41">😺 Кот</option><option value="42">💀 Череп</option><option value="43">👑 Корона</option><option value="44">🐶 Собака</option><option value="45">🦊 Лиса</option><option value="46">🐼 Панда</option><option value="47">🐰 Кролик</option><option value="48">🐷 Свинья</option><option value="49">🐵 Обезьяна</option><option value="50">🐸 Лягушка</option><option value="51">🐔 Курица</option><option value="52">🐥 Цыплёнок</option><option value="53">🕷️ Паук</option><option value="54">🫍 Лось</option><option value="55">🌴 Пальма</option><option value="56">❄️ Снежинка</option><option value="57">🍭 Леденец</option><option value="58">⚽ Мяч</option><option value="59">😂 Смех</option><option value="60">😱 Ужас</option><option value="61">😜 Язык</option><option value="62">🤑 Деньги</option><option value="63">🤯 Взрыв</option><option value="64">👽 Пришелец</option><option value="65">👻 Призрак</option><option value="66">🤖 Робот</option><option value="67">🎃 Тыква</option><option value="68">🦉 Сова</option><option value="69">🦋 Бабочка</option><option value="70">🐙 Осьминог</option><option value="71">🛸 НЛО</option><option value="72">🪐 Планета</option><option value="73">🌙 Луна</option><option value="74">☀️ Солнце</option><option value="75">☄️ Комета</option><option value="76">🌵 Кактус</option><option value="77">🌻 Цветок</option><option value="78">🍀 Клевер</option><option value="79">⚡ Молния</option></optgroup><optgroup label="Геометрия">
   <option value="6">Spiral</option>
   <option value="7">Orbit</option>
   <option value="8">Kaleido</option>
@@ -517,7 +517,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 <button id="autoFigureToggle" type="button" aria-label="Фигуры AUTO" aria-expanded="false" aria-controls="autoFigureSettings">⚙</button>
 </div>
 <div id="autoFigureSettings" hidden>
-  <div class="row"><span>Фигуры AUTO</span><button id="autoFigureAll" type="button">Выбрать все</button></div>
+  <div class="row"><span>Фигуры AUTO</span><button id="autoFigureAll" type="button">Выбрать все</button><button id="autoFigureClear" type="button">Очистить все</button></div>
   <div id="autoFigureList" role="group" aria-label="Разрешённые фигуры AUTO"></div>
 </div>
 <div id="emojiEffects"
@@ -3261,15 +3261,24 @@ function geometryShape(mode){
 
   return out;
 }
+const extraEmojiPaths=[[["r",0,0,0.88,0.88],["s",-0.35,-0.23,0.29,5],["s",0.35,-0.23,0.29,5],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["p",-0.8,0.65,-0.8,-0.15,-0.42,-0.15,-0.1,-0.52,0,-0.9,0.23,-0.82,0.27,-0.24,0.73,-0.24,0.86,-0.06,0.72,0.66,-0.42,0.66,-0.42,-0.15],["p",-0.42,0.66,-0.8,0.66]],[["p",0,-0.96,-0.34,-0.42,-0.32,0.42,0,0.62,0.32,0.42,0.34,-0.42,0,-0.96],["r",0,-0.25,0.17,0.17],["p",-0.32,0.1,-0.65,0.58,-0.32,0.42],["p",0.32,0.1,0.65,0.58,0.32,0.42],["p",-0.18,0.65,0,0.98,0.18,0.65]],[["r",0,0,0.88,0.88],["p",-0.72,-0.48,-0.86,-0.96,-0.34,-0.8],["p",0.72,-0.48,0.86,-0.96,0.34,-0.8],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["p",-0.43,0.46,-0.76,0.2,-0.8,-0.35,-0.55,-0.77,0,-0.9,0.55,-0.77,0.8,-0.35,0.76,0.2,0.43,0.46,0.4,0.78,-0.4,0.78,-0.43,0.46],["r",-0.32,-0.18,0.22,0.24],["r",0.32,-0.18,0.22,0.24],["p",0,0.12,-0.13,0.35,0.13,0.35,0,0.12],["p",-0.25,0.52,-0.25,0.78],["p",0,0.52,0,0.78],["p",0.25,0.52,0.25,0.78],["p",-0.9,0.9,0.9,-0.9],["p",-0.9,-0.9,0.9,0.9]],[["p",-0.83,0.1,-0.85,-0.87,-0.34,-0.55,0.34,-0.55,0.85,-0.87,0.83,0.1,0.55,0.66,0,0.82,-0.55,0.66,-0.83,0.1],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["p",-0.43,0.46,-0.76,0.2,-0.8,-0.35,-0.55,-0.77,0,-0.9,0.55,-0.77,0.8,-0.35,0.76,0.2,0.43,0.46,0.4,0.78,-0.4,0.78,-0.43,0.46],["r",-0.32,-0.18,0.22,0.24],["r",0.32,-0.18,0.22,0.24],["p",0,0.12,-0.13,0.35,0.13,0.35,0,0.12],["p",-0.25,0.52,-0.25,0.78],["p",0,0.52,0,0.78],["p",0.25,0.52,0.25,0.78]],[["p",-0.85,-0.5,-0.65,0.65,0.65,0.65,0.85,-0.5,0.38,-0.08,0,-0.8,-0.38,-0.08,-0.85,-0.5],["p",-0.68,0.42,0.68,0.42],["r",0,0.15,0.12,0.15]],[["r",0,0.12,0.75,0.72],["r",-0.72,-0.15,0.22,0.53],["r",0.72,-0.15,0.22,0.53],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["r",0,0.13,0.22,0.14],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,0.12,0.75,0.72],["p",-0.78,-0.2,-0.85,-0.92,-0.25,-0.52],["p",0.78,-0.2,0.85,-0.92,0.25,-0.52],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.4,0.12,0,0.62,0.4,0.12],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,0.12,0.75,0.72],["r",-0.65,-0.65,0.24,0.24],["r",0.65,-0.65,0.24,0.24],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["r",0,0.2,0.14,0.1],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,0.12,0.75,0.72],["r",-0.32,-0.68,0.18,0.32],["r",0.32,-0.68,0.18,0.32],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["r",0,0.22,0.12,0.1],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,0.12,0.75,0.72],["p",-0.7,-0.3,-0.82,-0.8,-0.3,-0.55],["p",0.7,-0.3,0.82,-0.8,0.3,-0.55],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["r",0,0.25,0.34,0.23],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,0.12,0.75,0.72],["r",-0.82,0,0.17,0.27],["r",0.82,0,0.17,0.27],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["r",0,0.32,0.42,0.25],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,0.12,0.75,0.72],["r",-0.48,-0.65,0.29,0.29],["r",0.48,-0.65,0.29,0.29],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.5,0.25,0,0.43,0.5,0.25],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,0.25,0.72,0.57],["r",0.4,-0.4,0.35,0.35],["p",0.18,-0.65,0.2,-0.95,0.4,-0.75,0.58,-0.95,0.65,-0.62],["p",0.7,-0.45,0.98,-0.3,0.7,-0.18],["r",0.48,-0.45,0.06,0.06],["p",-0.5,0.1,-0.94,-0.4,-0.8,0.35]],[["r",0,0.35,0.66,0.52],["r",0.15,-0.36,0.48,0.48],["r",0.28,-0.42,0.08,0.08],["p",0.55,-0.3,0.92,-0.15,0.55,0],["r",-0.2,0.35,0.25,0.16]],[["r",0,0.25,0.35,0.5],["r",0,-0.38,0.25,0.25],["p",-0.23,-0.45,-0.62,-0.68,-0.9,-0.30000000000000004],["p",-0.23,-0.12,-0.62,-0.35,-0.9,0.03],["p",-0.23,0.21,-0.62,-0.020000000000000018,-0.9,0.36],["p",-0.23,0.54,-0.62,0.31000000000000005,-0.9,0.6900000000000001],["p",0.23,-0.45,0.62,-0.68,0.9,-0.30000000000000004],["p",0.23,-0.12,0.62,-0.35,0.9,0.03],["p",0.23,0.21,0.62,-0.020000000000000018,0.9,0.36],["p",0.23,0.54,0.62,0.31000000000000005,0.9,0.6900000000000001]],[["r",0,0.25,0.42,0.62],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.3,-0.2,-0.55,-0.65,-0.9,-0.85,-0.7,-0.4,-0.55,-0.65,-0.48,-0.95],["p",0.3,-0.2,0.55,-0.65,0.9,-0.85,0.7,-0.4,0.55,-0.65,0.48,-0.95],["r",0,0.6,0.3,0.17]],[["p",-0.2,0.9,0.03,-0.4,0.18,-0.4,0.05,0.9,-0.2,0.9],["p",0,-0.4,-0.475,-0.85,-0.95,-0.35],["p",0,-0.4,-0.3,-0.85,-0.6,-0.35],["p",0,-0.4,0.3,-0.85,0.6,-0.35],["p",0,-0.4,0.475,-0.85,0.95,-0.35]],[["p",0,0,0.9,0.0],["p",0,0,0.4500000000000001,0.7794228634059948],["p",0,0,-0.4499999999999998,0.7794228634059949],["p",0,0,-0.9,1.1021821192326179e-16],["p",0,0,-0.4500000000000004,-0.7794228634059945],["p",0,0,0.4500000000000001,-0.7794228634059948]],[["r",0,-0.3,0.59,0.59],["spiral",0,-0.3,0.55],["p",-0.08,0.28,-0.08,0.95,0.08,0.95,0.08,0.28]],[["r",0,0,0.88,0.88],["s",0,0,0.4,5],["p",0.00031853068429330537,-0.3999998731727339,0.0007007675054452717,-0.8799997209800144],["p",0.380442287974198,-0.12354620803957289,0.8369730335432356,-0.2718016576870603],["p",0.23526869213255003,0.3234944242212521,0.51759112269161,0.7116877332867546],["p",-0.23475317940954357,0.32386871531086586,-0.5164569947009958,0.7125111736839048],["p",-0.38063857169827653,-0.12294013882982245,-0.8374048577362083,-0.2704683054256094]],[["r",0,0,0.88,0.88],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.6,-0.2,-0.85,0.15,-0.65,0.22],["p",0.6,-0.2,0.85,0.15,0.65,0.22],["r",0,0.35,0.45,0.25]],[["r",0,0,0.88,0.88],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["r",0,0.4,0.23,0.35]],[["r",0,0,0.88,0.88],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["r",0.2,0.47,0.2,0.27],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,0,0.88,0.88],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["s",-0.35,-0.2,0.22,4],["s",0.35,-0.2,0.22,4],["r",0,0.4,0.22,0.28]],[["r",0,0,0.88,0.88],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["s",0,-0.65,0.35,8],["r",0,0.35,0.23,0.23]],[["p",0,-0.94,-0.65,-0.68,-0.85,-0.2,-0.5,0.48,0,0.9,0.5,0.48,0.85,-0.2,0.65,-0.68,0,-0.94],["r",-0.36,-0.12,0.25,0.36],["r",0.36,-0.12,0.25,0.36],["p",-0.15,0.5,0.15,0.5]],[["p",-0.72,0.85,-0.72,-0.2,-0.55,-0.7,0,-0.92,0.55,-0.7,0.72,-0.2,0.72,0.85,0.35,0.6,0,0.85,-0.35,0.6,-0.72,0.85],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["r",0,0.35,0.18,0.22]],[["p",-0.75,-0.6,0.75,-0.6,0.75,0.7,-0.75,0.7,-0.75,-0.6],["p",0,-0.6,0,-0.9],["r",0,-0.92,0.08,0.08],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.45,0.3,0.45,0.3,0.45,0.48,-0.45,0.48,-0.45,0.3]],[["r",0,0.1,0.88,0.7],["r",0,0.1,0.5,0.7],["p",0,-0.6,0.1,-0.92,0.3,-0.92],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,0.15,0.72,0.78],["r",-0.34,-0.25,0.31,0.31],["r",0.34,-0.25,0.31,0.31],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.14,0.05,0,0.3,0.14,0.05,-0.14,0.05]],[["r",0,0,0.1,0.75],["r",-0.48,-0.32,0.43,0.55],["r",0.48,-0.32,0.43,0.55],["r",-0.35,0.42,0.32,0.39],["r",0.35,0.42,0.32,0.39]],[["r",0,-0.35,0.65,0.53],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.6,-0.05,-0.78,0.4,-0.6,0.85,-0.48,0.9],["p",-0.4,-0.05,-0.52,0.4,-0.4,0.85,-0.28,0.9],["p",-0.2,-0.05,-0.26,0.4,-0.2,0.85,-0.08000000000000002,0.9],["p",0,-0.05,0.0,0.4,0,0.85,0.12,0.9],["p",0.2,-0.05,0.26,0.4,0.2,0.85,0.32,0.9],["p",0.4,-0.05,0.52,0.4,0.4,0.85,0.52,0.9],["p",0.6,-0.05,0.78,0.4,0.6,0.85,0.72,0.9]],[["r",0,0.2,0.94,0.3],["r",0,-0.12,0.47,0.4],["r",-0.5,0.2,0.08,0.08],["r",0,0.2,0.08,0.08],["r",0.5,0.2,0.08,0.08]],[["r",0,0,0.66,0.66],["r",0,0.05,0.98,0.23]],[["p",0,-0.94,-0.6,-0.72,-0.86,-0.2,-0.7,0.55,0,0.9,0.65,0.65,0.15,0.5,-0.25,0,-0.15,-0.5,0,-0.94]],[["r",0,0,0.58,0.58],["s",0,0,0.98,12]],[["r",0.35,0.35,0.45,0.45],["p",0.05,0.65,-0.9,-0.9,0.65,0.05],["p",-0.1,0.2,-0.7,-0.7]],[["p",-0.2,0.9,-0.2,0.15,-0.65,0.15,-0.65,-0.4,-0.45,-0.4,-0.45,-0.05,-0.2,-0.05,-0.2,-0.9,0.2,-0.9,0.2,0.1,0.45,0.1,0.45,-0.4,0.65,-0.4,0.65,0.3,0.2,0.3,0.2,0.9,-0.2,0.9]],[["r",0,-0.25,0.3,0.3],["s",0,-0.25,0.65,10],["p",0,0.05,0,0.95],["r",-0.25,0.55,0.25,0.12]],[["r",-0.32,-0.32,0.37,0.37],["r",0.32,-0.32,0.37,0.37],["r",-0.32,0.32,0.37,0.37],["r",0.32,0.32,0.37,0.37],["p",0,0,0.1,0.9]],[["p",0.1,-0.95,-0.65,0.15,-0.08,0.15,-0.35,0.95,0.7,-0.25,0.15,-0.25,0.1,-0.95]]];
+function isGeometry(kind){return kind>=6&&kind<36;}
 function emojiShape(kind) {
   if(emojiShapes[kind])return emojiShapes[kind];
-  if(kind>=6&&kind<36)return emojiShapes[kind]=geometryShape(kind-6);
+  if(isGeometry(kind))return emojiShapes[kind]=geometryShape(kind-6);
   var paths=[];
   function curve(fn,weight) { paths.push({fn:fn,weight:weight}); }
   function ring(x,y,rx,ry,weight) { curve(function(t){return [x+rx*Math.cos(t*emojiTau),y+ry*Math.sin(t*emojiTau)];},weight); }
   function poly(p,weight) { curve(function(t){var z=t*(p.length-1),i=Math.min(p.length-2,Math.floor(z)),f=z-i;return [p[i][0]*(1-f)+p[i+1][0]*f,p[i][1]*(1-f)+p[i+1][1]*f];},weight); }
   function heart(x,y,r,weight) { curve(function(t){var a=t*emojiTau;return [x+r*Math.pow(Math.sin(a),3),y-r*(13*Math.cos(a)-5*Math.cos(2*a)-2*Math.cos(3*a)-Math.cos(4*a))/17];},weight); }
-  if(kind===3) heart(0,0,.94,1);
+  if(kind>=36){
+    for(const d of extraEmojiPaths[kind-36]){
+      if(d[0]==='r')ring(d[1],d[2],d[3],d[4],Math.PI*(d[3]+d[4]));
+      else if(d[0]==='s'){const p=[];for(let j=0;j<=2*d[4];j++){const a=-Math.PI/2+j*Math.PI/d[4],r=d[3]*(j%2?.48:1);p.push([d[1]+r*Math.cos(a),d[2]+r*Math.sin(a)]);}poly(p,d[3]*4);}
+      else if(d[0]==='spiral')curve(t=>[d[1]+d[3]*t*Math.cos(t*emojiTau*3),d[2]+d[3]*t*Math.sin(t*emojiTau*3)],4);
+      else {const p=[];let w=0;for(let j=1;j<d.length;j+=2){p.push([d[j],d[j+1]]);if(j>1)w+=Math.hypot(d[j]-d[j-2],d[j+1]-d[j-1]);}poly(p,Math.max(.1,w));}
+    }
+  } else if(kind===3) heart(0,0,.94,1);
   else if(kind===4) { var p=[];for(var j=0;j<=10;j++){var a=-Math.PI/2+j*Math.PI/5,r=j%2?.43:1;p.push([r*Math.cos(a),r*Math.sin(a)]);}poly(p,1); }
   else if(kind===5) {
     poly([[0,-.98],[.18,-.68],[.13,-.40],[.43,-.62],[.65,-.28],[.78,.12],[.72,.48],[.48,.77],[.15,.91],[-.20,.90],[-.53,.72],[-.73,.42],[-.76,.10],[-.61,-.23],[-.37,-.50],[-.39,-.13],[-.12,-.45],[0,-.98]],.72);
@@ -3326,7 +3335,7 @@ function neonPixelPath(kind,grid){
       for(;;){mark(px,py);if(px===tx&&py===ty)break;
         const e=2*err;if(e>=dy){err+=dy;px+=sx;}if(e<=dx){err+=dx;py+=sy;}}
     }};
-  if(kind<6){
+  if(!isGeometry(kind)){
     for(const curve of neonEmojiCurves[kind]){
       for(let j=0;j<=96;j++){
         const [x,y]=curve.fn(j/96);
@@ -3427,12 +3436,20 @@ function emojiVolumeShape(kind){
   const flat=emojiShape(kind);
 
   // Existing library geometry remains unchanged.
-  if(kind>=6){
+  if(isGeometry(kind)){
     return emojiVolumeShapes[kind]=flat;
   }
 
   const out=new Float32Array(flat);
 
+  if(kind>=36){
+    for(let i=0;i<emojiN;i++){
+      const p=i*EMOJI_STRIDE,x=flat[p],y=flat[p+1];
+      const depth=.12+.24*Math.sqrt(Math.max(0,1-Math.min(1,x*x+y*y)));
+      out[p+5]=(emojiHash(i+33007)*2-1)*depth;
+    }
+    return emojiVolumeShapes[kind]=out;
+  }
   const golden=Math.PI*(3-Math.sqrt(5));
 
   const faceWeight=kind===0
@@ -3674,7 +3691,7 @@ function emojiSelect(kind,clock,playing){
   emojiToBounds=
     emojiVerticalBounds(emojiTo);
 
-  emojiTiltTo=kind<6?.30:1;
+  emojiTiltTo=isGeometry(kind)?1:.30;
 
   if(!playing||!emojiFrom){
     emojiFrom=emojiTo;
@@ -4211,11 +4228,12 @@ var emojiFigure=document.getElementById('emojiFigure');
 var emojiNext=document.getElementById('emojiNext');
 var emojiAutoToggle=document.getElementById('emojiAutoToggle');
 const autoCatalog=Array.from(emojiFigure.options,option=>({id:Number(option.value),label:option.textContent}));
-const autoIds=autoCatalog.map(item=>item.id);
+const autoIds=autoCatalog.map(item=>item.id).sort((a,b)=>a-b);
 const autoFigureToggle=document.getElementById('autoFigureToggle');
 const autoFigureSettings=document.getElementById('autoFigureSettings');
 const autoFigureList=document.getElementById('autoFigureList');
 const autoFigureAll=document.getElementById('autoFigureAll');
+const autoFigureClear=document.getElementById('autoFigureClear');
 const autoChecks=new Map();
 
 function normalizeAutoExcluded(value){
@@ -4228,6 +4246,7 @@ function syncAutoFigures(){
   const count=autoIds.length-autoExcludedFigures.size;
   autoFigureToggle.textContent='⚙ '+count+'/'+autoIds.length;
   autoFigureAll.disabled=count===autoIds.length;
+  autoFigureClear.disabled=count===1&&!autoExcludedFigures.has(emojiChoice);
   for(const [id,input] of autoChecks){
     input.checked=!autoExcludedFigures.has(id);
     input.disabled=input.checked&&count===1;
@@ -4241,8 +4260,9 @@ function ensureAutoFigure(){
 }
 
 function applyAutoFigures(){
-  syncAutoFigures();
   ensureAutoFigure();
+  resetEmojiAuto();
+  syncAutoFigures();
   setting();
 }
 
@@ -4261,6 +4281,11 @@ for(const item of autoCatalog){
 }
 autoFigureAll.addEventListener('click',function(){
   autoExcludedFigures.clear();
+  applyAutoFigures();
+});
+autoFigureClear.addEventListener('click',function(){
+  if(!autoIds.includes(emojiChoice))return;
+  autoExcludedFigures=new Set(autoIds.filter(id=>id!==emojiChoice));
   applyAutoFigures();
 });
 autoFigureToggle.addEventListener('click',function(){
@@ -4295,6 +4320,7 @@ function selectEmojiFigure(kind,clock=performance.now()){
   }
 
   emojiFigure.value=String(kind);
+  syncAutoFigures();
   resetEmojiAuto();
 
   if(!playing||transportDirect)idle();
@@ -4363,7 +4389,7 @@ function pickEmojiAuto(bd){
   if(!pool.length)pool.push(...autoIds.filter(eligible));
 
   // Prefer alternating between the two catalog groups.
-  const preferEmoji=emojiChoice>=6;
+  const preferEmoji=isGeometry(emojiChoice);
 
   let best=-1;
   let bestScore=-Infinity;
@@ -4377,7 +4403,7 @@ function pickEmojiAuto(bd){
 
     let score=Math.random();
 
-    if((id<6)===preferEmoji)
+    if((!isGeometry(id))===preferEmoji)
       score+=.65;
 
     if(recent>=0)
