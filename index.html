@@ -545,6 +545,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
     <option value="amplitude">Амплитуда</option>
     <option value="flash">Вспышка</option>
     <option value="photo">Яркость фото</option>
+    <option value="neon2d">Неон 2D</option>
   </select>
 
   <input id="visualRangeInput"
@@ -708,6 +709,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
         } finally { ctx.restore(); }
       }
       drawFXBackground(ctx,w,h,cx,cy);
+      if(neonCount)drawNeonCopies(ctx,w,h,clock);
       ctx.translate(cx,cy);
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
@@ -992,7 +994,7 @@ lowRise=lerp(lowRise,relative,1-Math.exp(-ms/450));lowFloor=lerp(lowFloor,low,1-
 function impactEnvelope(clock){return Math.pow(Math.max(0,1-(clock-lastImpact)/impactDuration),2)}
 // Same attack timestamps as the figure jump, shorter light release.
 function contourEnvelope(clock){
-  const fade=stamp=>Math.pow(Math.max(0,Math.min(1,1-Math.max(0,clock-stamp-22)/98)),1.5);
+  const fade=stamp=>Math.pow(Math.max(0,Math.min(1,1-(clock-stamp)/100)),2);
   return Math.max(fade(lastImpact),.5*fade(lastBeat));
 }
 
@@ -1034,7 +1036,7 @@ function resetVisual(){
 var emojiContourThickness=100,
     dotAmplitude=100,
     haloFlashStrength=100,
-    backdropBrightness=25;
+    backdropBrightness=25,neonCount=0;
 var emojiAuto=false;
 var emojiAutoAudio=null;
 var emojiAutoLastTime=null;
@@ -1042,9 +1044,9 @@ var emojiAutoSince=null;
 var emojiAutoHistory=[];
 var autoExcludedFigures=new Set();
 
-function normalizeVisualRange(value,min,max,fallback=100){
+function normalizeVisualRange(value,min,max,fallback=100,step=5){
   if(!Number.isFinite(value))return fallback;
-  return Math.max(min,Math.min(max,Math.round(value/5)*5));
+  return Math.max(min,Math.min(max,Math.round(value/step)*step));
 }
 
 function setting(){
@@ -1058,6 +1060,7 @@ function setting(){
         dotAmplitude,
         haloFlashStrength,
         backdropBrightness,
+        neonCount,
         emoji3D,
         emojiAuto,
         autoExcludedFigures:[...autoExcludedFigures],
@@ -1148,6 +1151,8 @@ var emojiCounts=new Uint16Array(emojiColorBins);
 var emojiDepth=new Float32Array(emojiN);
 var emojiScatter=new Float32Array(emojiN*2);
 var emojiShapes=[];
+const neonEmojiCurves=[],neonPaths=new Map(),neonCopies=[];
+let neonClock=null;
 var emojiVolumeShapes=[];
 var emojiVolumeFrom=null;
 var emojiVolumeTo=null;
@@ -1947,7 +1952,7 @@ function fxFlowSpread(r,style,kick){
     1.8,
     r*.036
   )*style.cloud*
-    (.48+1.67*kick);
+    (1+1.15*kick);
 }
 
 function fxFlowDot(r,style){
@@ -1975,21 +1980,17 @@ function fxFlowPadding(r,style){
     );
 }
 
-function contourAccentRadius(r,size,style){
-  return emojiFX.flow?fxFlowDot(r,style)*3.3:size*3.3*style.glow;
-}
-
 // Shared palette-colored accent around dense projected points only.
 function drawContourAccent(ctx,r,size,style,flash){
   if(flash<=0)return;
-  const radius=contourAccentRadius(r,size,style);
-  const strength=flash*(emojiFX.max?.68:.88);
+  const radius=emojiFX.flow?fxFlowDot(r,style)*1.65:size*1.65*style.glow;
+  const strength=flash*(emojiFX.max?.30:.46);
   for(let k=0;k<emojiColorBins;k++){
     const count=emojiCounts[k];
     if(!count)continue;
     const rgb=emojiFX.rbw?fxRainbow[k%FX_COLORS]:emojiFlowColors[k];
     for(let pass=0;pass<2;pass++){
-      ctx.fillStyle='rgba('+rgb+','+strength*(pass===0?.36:.82)+')';
+      ctx.fillStyle='rgba('+rgb+','+strength*(pass===0?.32:.68)+')';
       ctx.beginPath();
       for(let j=0;j<count;j++){
         const i=emojiBins[k*emojiN+j],depth=emojiDepth[i];
@@ -3238,6 +3239,7 @@ function emojiShape(kind) {
     else {ring(-.35,-.27,.16,.21,.18);ring(.35,-.27,.16,.21,.18);}
     curve(function(t){var a=.16*Math.PI+t*.68*Math.PI;return [.56*Math.cos(a),.12+.43*Math.sin(a)];},.20);
   }
+  neonEmojiCurves[kind]=paths;
   var total=paths.reduce(function(s,p){return s+p.weight;},0);
   // Each point carries its position and signed normal/tangent offset.
   var out=new Float32Array(emojiN*EMOJI_STRIDE);
@@ -3260,6 +3262,94 @@ function emojiShape(kind) {
     out[p+5]=0;
   }
   return emojiShapes[kind]=out;
+}
+// One cached vector projection per existing shape, shared by all copies.
+function neonVector(kind){
+  if(neonPaths.has(kind))return neonPaths.get(kind);
+  const flat=emojiShape(kind),path=new Path2D();
+  if(kind<6){
+    for(const curve of neonEmojiCurves[kind]){
+      for(let j=0;j<=96;j++){
+        const [x,y]=curve.fn(j/96);
+        if(j===0)path.moveTo(x,y);else path.lineTo(x,y);
+      }
+    }
+  }else{
+    const mode=kind-6;
+    const groups={4:12,5:24,6:14,7:30,16:16,19:12,20:2,22:30,26:18,29:12};
+    const scattered=[8,11,12,15,28].includes(mode);
+    const stride=groups[mode]||1;
+    for(let g=0;g<stride;g++){
+      let px,py,previousT;
+      const skip=scattered?8:1;
+      for(let i=g;i<emojiN;i+=stride*skip){
+        const p=i*EMOJI_STRIDE,x=flat[p],y=flat[p+1],t=flat[p+4];
+        if(scattered){path.moveTo(x-.012,y);path.lineTo(x+.012,y);}
+        else if(px===undefined||Math.hypot(x-px,y-py)>.16||t<previousT-.1)path.moveTo(x,y);
+        else path.lineTo(x,y);
+        px=x;py=y;previousT=t;
+      }
+    }
+  }
+  neonPaths.set(kind,path);
+  return path;
+}
+function setNeonCount(value){
+  neonCount=value;
+  if(neonCopies.length>value)neonCopies.length=value;
+  if(!value){
+    neonClock=null;
+    if((!playing||transportDirect)&&anim!==null){cancelAnimationFrame(anim);anim=null;}
+  }
+}
+function drawNeonCopies(ctx,w,h,clock){
+  const now=Number.isFinite(clock)?clock:performance.now();
+  const dt=neonClock===null?0:Math.max(0,Math.min(.05,(now-neonClock)/1000));
+  neonClock=now;
+  const short=Math.min(w,h),base=short*.085*Math.pow(5/Math.max(5,neonCount),.32);
+  while(neonCopies.length<neonCount){
+    const a=Math.random()*emojiTau,speed=.035+Math.random()*.055;
+    const size=.75+Math.random()*.5;
+    neonCopies.push({x:w*(.15+.7*Math.random()),y:h*(.15+.7*Math.random()),
+      vx:Math.cos(a)*speed,vy:Math.sin(a)*speed,size,r:base*size,
+      color:Math.random(),turn:0,targetTurn:0,
+      targetSpeed:speed,change:0});
+  }
+  const path=neonVector(emojiChoice);
+  ctx.save();
+  try{
+    ctx.globalCompositeOperation='source-over';
+    ctx.lineCap='round';ctx.lineJoin='round';
+    for(const p of neonCopies){
+      p.r+=(base*p.size-p.r)*(1-Math.exp(-dt*5));
+      p.r=Math.min(p.r,short*.18);
+      p.change-=dt;
+      if(p.change<=0){
+        p.change=.8+Math.random()*2.2;
+        p.targetTurn=(Math.random()-.5)*1.6;
+        p.targetSpeed=.035+Math.random()*.055;
+      }
+      const smooth=1-Math.exp(-dt*2);
+      p.turn+=(p.targetTurn-p.turn)*smooth;
+      const angle=Math.atan2(p.vy,p.vx)+p.turn*dt;
+      const speed=Math.hypot(p.vx,p.vy)+(p.targetSpeed-Math.hypot(p.vx,p.vy))*smooth;
+      p.vx=Math.cos(angle)*speed;p.vy=Math.sin(angle)*speed;
+      p.x+=p.vx*short*dt;p.y+=p.vy*short*dt;
+      const margin=p.r*1.15+3;
+      if(p.x<margin){p.x=margin;p.vx=Math.abs(p.vx);}
+      if(p.x>w-margin){p.x=w-margin;p.vx=-Math.abs(p.vx);}
+      if(p.y<margin){p.y=margin;p.vy=Math.abs(p.vy);}
+      if(p.y>h-margin){p.y=h-margin;p.vy=-Math.abs(p.vy);}
+      const alpha=(.36+.18*(p.size-.75)/.5)*Math.pow(5/Math.max(5,neonCount),.25);
+      const color=(a)=>emojiSceneColor(p.color,a);
+      ctx.save();
+      ctx.translate(p.x,p.y);ctx.scale(p.r,p.r);
+      ctx.lineWidth=.12;ctx.strokeStyle=color(alpha*.12);ctx.stroke(path);
+      ctx.lineWidth=.065;ctx.strokeStyle=color(alpha*.25);ctx.stroke(path);
+      ctx.lineWidth=.025;ctx.strokeStyle=color(alpha);ctx.stroke(path);
+      ctx.restore();
+    }
+  }finally{ctx.restore();}
 }
 function emojiVolumeShape(kind){
   if(emojiVolumeShapes[kind]){
@@ -3548,7 +3638,7 @@ function fitFXAbovePanel(ctx,r,size,space){
     ?fxFlowPadding(r,style)
     :0;
   const arcs=emojiFX.arcs?r*.048+3.8*style.arc*.5:0;
-  const padding=Math.max(glow,ticks,flow,arcs,contourAccentRadius(r,size,style)*1.25);
+  const padding=Math.max(glow,ticks,flow,arcs);
   const extent=Math.max(
     bottom+padding,
     bottom*(1+split)+chromaDot,
@@ -3674,9 +3764,9 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   var coreWidth=r*.115*(.75+.25*thickness)*
     (1+.045*b+.055*hit);
 
-  // Compact resting dust, with the original full-impact reach.
-  var dustWidth=Math.max(coreWidth,r*.235*thickness*
-    (.45+.14*b+1.50*hit));
+  // Wide dust cloud with a much stronger impact response.
+  var dustWidth=r*.235*thickness*
+    (1+.14*b+.95*hit);
 
   var spectralScale=playing?r*dotAmplitude/100:0;
   var minY=lerp(emojiFromBounds.min,emojiToBounds.min,f);
@@ -3745,7 +3835,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
     edge=edge*edge*(3-2*edge);
     var spread=coreWidth+(dustWidth-coreWidth)*edge;
     if(spectralScale>0){
-      spread+=spectralScale*emojiBandAt((y-minY)*yScale-1)*(.025+.225*edge*(.45+.55*hit));
+      spread+=spectralScale*emojiBandAt((y-minY)*yScale-1)*(.025+.225*edge);
     }
     var px=x*r+nx*spread;
     var py=y*r+ny*spread;
@@ -3878,8 +3968,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
       chromaMargin,
       tickMargin,
       flowMargin,
-      arcMargin,
-      contourAccentRadius(r,size,style)*1.25
+      arcMargin
     )+3;
 
     const availableX=Math.max(
@@ -4956,6 +5045,8 @@ function transportVisibilityChanged(){
     return;
   }
 
+  neonClock=null;
+  if(neonCount&&(!playing||transportDirect))idle();
   if(!transportWanted)return;
 
   if(
@@ -5080,6 +5171,7 @@ function bands(freq){var hz=ac.sampleRate/an.fftSize;function mean(lo,hi){var su
 function idle(){
   drawScene({ctx,w:c.clientWidth,h:c.clientHeight,scale:figScale,intensity:amp,clock:performance.now(),
     emojiTime:audio&&Number.isFinite(audio.currentTime)?audio.currentTime:0},false);
+  if(neonCount&&!document.hidden&&anim===null)anim=requestAnimationFrame(loop);
 }
 var t0=null,pinch0=null;
 c.addEventListener('touchstart',function(e){e.preventDefault();if(e.touches.length===1){var t=e.touches[0];t0={x:t.clientX,y:t.clientY,t:Date.now()}}else if(e.touches.length===2){var dx=e.touches[0].clientX-e.touches[1].clientX,dy=e.touches[0].clientY-e.touches[1].clientY;var my=(e.touches[0].clientY+e.touches[1].clientY)/2;pinch0={d:Math.hypot(dx,dy),scale:figScale,amp:amp,y:my};t0=null}else{t0=null;pinch0=null}},{passive:false});
@@ -5098,11 +5190,11 @@ c.addEventListener("touchcancel",function(){t0=null;pinch0=null},{passive:true})
 function loop(){
   anim=null;
   
-  if(
-    !playing||
-    transportDirect||
-    document.hidden
-  )return;
+  if(document.hidden)return;
+  if(!playing||transportDirect){
+    if(neonCount)idle();
+    return;
+  }
   const clock=performance.now(),elapsed=lastFrame?clock-lastFrame:16.667;
   const dt=Math.min(2.5,Math.max(.1,elapsed/16.667));
   lastFrame=clock;
@@ -5162,6 +5254,7 @@ try{
     dotAmplitude=normalizeVisualRange(saved.dotAmplitude,0,200);
     haloFlashStrength=normalizeVisualRange(saved.haloFlashStrength,0,100);
     backdropBrightness=normalizeVisualRange(saved.backdropBrightness,0,100,25);
+    neonCount=normalizeVisualRange(saved.neonCount,0,30,0,1);
     emoji3D=saved.emoji3D===true;
     emojiAuto=saved.emojiAuto===true;
     autoExcludedFigures=normalizeAutoExcluded(saved.autoExcludedFigures);
@@ -5212,7 +5305,10 @@ function bindCombinedVisualRange(){
       label:'Яркость фото',
       get:()=>backdropBrightness,
       set:value=>{backdropBrightness=value;}
-    }
+    },
+    neon2d:{min:0,max:30,step:1,suffix:"",label:"Неон 2D",
+      get:()=>neonCount,set:setNeonCount}
+
   };
 
   function currentRange(){
@@ -5221,8 +5317,9 @@ function bindCombinedVisualRange(){
 
   function syncValue(value){
     input.value=String(value);
-    input.setAttribute('aria-valuetext',value+'%');
-    output.textContent=value+'%';
+    const suffix=currentRange().suffix??'%';
+    input.setAttribute('aria-valuetext',value+suffix);
+    output.textContent=value+suffix;
   }
 
   function syncMode(){
@@ -5230,7 +5327,7 @@ function bindCombinedVisualRange(){
 
     input.min=String(range.min);
     input.max=String(range.max);
-    input.step='5';
+    input.step=String(range.step||5);
 
     input.setAttribute(
       'aria-label',
@@ -5251,7 +5348,7 @@ function bindCombinedVisualRange(){
     const value=normalizeVisualRange(
       Number(input.value),
       range.min,
-      range.max
+      range.max,range.min,range.step||5
     );
 
     range.set(value);
