@@ -1194,7 +1194,7 @@ var emojiCounts=new Uint16Array(emojiColorBins);
 var emojiDepth=new Float32Array(emojiN);
 var emojiScatter=new Float32Array(emojiN*2);
 var emojiShapes=[];
-const neonEmojiCurves=[],neonPaths=new Map(),neonCopies=[];
+const neonEmojiCurves=[],neonPixels=new Map(),neonCopies=[];
 let neonClock=null;
 var emojiVolumeShapes=[];
 var emojiVolumeFrom=null;
@@ -3311,10 +3311,21 @@ function emojiShape(kind) {
   }
   return emojiShapes[kind]=out;
 }
-// One cached vector projection per existing shape, shared by all copies.
-function neonVector(kind){
-  if(neonPaths.has(kind))return neonPaths.get(kind);
-  const flat=emojiShape(kind),path=new Path2D();
+// Cache one deduplicated pixel contour per shape and grid resolution.
+function neonPixelPath(kind,grid){
+  const key=kind*64+grid;
+  if(neonPixels.has(key))return neonPixels.get(key);
+  const flat=emojiShape(kind),cells=new Set();
+  let px,py;
+  const mark=(x,y)=>cells.add((x+64)*128+y+64);
+  const path={moveTo(x,y){px=Math.round(x*grid/2);py=Math.round(y*grid/2);mark(px,py);},
+    lineTo(x,y){
+      const tx=Math.round(x*grid/2),ty=Math.round(y*grid/2);
+      const dx=Math.abs(tx-px),dy=-Math.abs(ty-py),sx=px<tx?1:-1,sy=py<ty?1:-1;
+      let err=dx+dy;
+      for(;;){mark(px,py);if(px===tx&&py===ty)break;
+        const e=2*err;if(e>=dy){err+=dy;px+=sx;}if(e<=dx){err+=dx;py+=sy;}}
+    }};
   if(kind<6){
     for(const curve of neonEmojiCurves[kind]){
       for(let j=0;j<=96;j++){
@@ -3339,8 +3350,10 @@ function neonVector(kind){
       }
     }
   }
-  neonPaths.set(kind,path);
-  return path;
+  const pixels=new Path2D();
+  for(const cell of cells)pixels.rect(Math.floor(cell/128)-64,cell%128-64,1,1);
+  neonPixels.set(key,pixels);
+  return pixels;
 }
 function setNeonCount(value){
   neonCount=value;
@@ -3354,7 +3367,7 @@ function drawNeonCopies(ctx,w,h,clock){
   const now=Number.isFinite(clock)?clock:performance.now();
   const dt=neonClock===null?0:Math.max(0,Math.min(.05,(now-neonClock)/1000));
   neonClock=now;
-  const short=Math.min(w,h),base=short*.085*.7*Math.pow(5/Math.max(5,neonCount),.32);
+  const short=Math.min(w,h),base=short*.085*.7*.5*Math.pow(5/Math.max(5,neonCount),.32);
   while(neonCopies.length<neonCount){
     const a=Math.random()*emojiTau,speed=.035+Math.random()*.055;
     const size=.75+Math.random()*.5;
@@ -3363,11 +3376,10 @@ function drawNeonCopies(ctx,w,h,clock){
       color:Math.random(),turn:0,targetTurn:0,
       targetSpeed:speed,change:0});
   }
-  const path=neonVector(emojiChoice);
+  const d=ctx.getTransform().a;
   ctx.save();
   try{
     ctx.globalCompositeOperation='lighter';
-    ctx.lineCap='round';ctx.lineJoin='round';
     for(const p of neonCopies){
       p.r+=(base*p.size-p.r)*(1-Math.exp(-dt*5));
       p.r=Math.min(p.r,short*.18);
@@ -3391,15 +3403,18 @@ function drawNeonCopies(ctx,w,h,clock){
       const glow=(.85+.15*(p.size-.75)/.5)*Math.pow(5/Math.max(5,neonCount),.22);
       const color=(a)=>emojiSceneColor(p.color,a);
       ctx.save();
-      ctx.translate(p.x,p.y);ctx.scale(p.r,p.r);
-      const core=Math.max(.022,1/p.r),tube=Math.max(.045,1.65/p.r);
-      ctx.shadowColor=color(glow*.65);ctx.shadowBlur=Math.max(4,p.r*.32)*ctx.getTransform().a/p.r;
-      ctx.lineWidth=.26;ctx.strokeStyle=color(glow*.15);ctx.stroke(path);
+      // Integer device-pixel cells and origin keep the luminous core crisp.
+      const diameter=2*p.r*d,grid=Math.max(12,Math.min(24,Math.round(diameter/2)));
+      const cell=Math.max(1,Math.round(diameter/grid));
+      const resolution=Math.max(8,Math.min(32,Math.round(diameter/cell)));
+      const path=neonPixelPath(emojiChoice,resolution);
+      ctx.translate(Math.round(p.x*d)/d,Math.round(p.y*d)/d);
+      ctx.scale(cell/d,cell/d);
+      ctx.shadowColor=color(glow*.85);ctx.shadowBlur=Math.max(3,cell*2.4);
+      ctx.fillStyle=color(glow*.65);ctx.fill(path);
       ctx.shadowBlur=0;
-      ctx.lineWidth=.17;ctx.strokeStyle=color(glow*.25);ctx.stroke(path);
-      ctx.lineWidth=.095;ctx.strokeStyle=color(glow*.45);ctx.stroke(path);
-      ctx.lineWidth=tube;ctx.strokeStyle=color(1);ctx.stroke(path);
-      ctx.lineWidth=core;ctx.strokeStyle='rgba(255,255,255,1)';ctx.stroke(path);
+      ctx.fillStyle=color(1);ctx.fill(path);
+      ctx.fillStyle='rgba(255,255,255,.32)';ctx.fill(path);
       ctx.restore();
     }
   }finally{ctx.restore();}
