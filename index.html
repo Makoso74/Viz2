@@ -568,9 +568,10 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
     aria-valuetext="100%">
 
   <button id="visualRangeValue" type="button" data-range-cycle aria-keyshortcuts="Shift+Enter">100%</button>
-  <select id="neonRangeMode" aria-label="Параметр Неон 2D" hidden style="grid-column:1/-1;min-height:24px;padding:1px 4px">
+  <select id="neonRangeMode" aria-label="Параметр Неон 2D" hidden style="grid-column:1;min-height:24px;padding:1px 4px">
     <option value="neon2d">Кол-во</option><option value="neonSize">Размер</option>
   </select>
+  <select id="neonColor" aria-label="Цвет Неон 2D" hidden style="grid-column:2/-1;min-height:24px;padding:1px 4px"></select>
 </div>
 </div>
 </div>
@@ -1081,7 +1082,7 @@ function resetVisual(){
 var emojiContourThickness=100,
     dotAmplitude=100,
     haloFlashStrength=100,
-    backdropBrightness=25,neonCount=0,neonSize=100;
+    backdropBrightness=25,neonCount=0,neonSize=100,neonColor="pink";
 var emojiAuto=false;
 var emojiAutoAudio=null;
 var emojiAutoLastTime=null;
@@ -1107,6 +1108,7 @@ function setting(){
         backdropBrightness:rangeManual["range:photo"]??backdropBrightness,
         neonCount:rangeManual["range:neon2d"]??neonCount,
         neonSize:rangeManual["range:neonSize"]??neonSize,
+        neonColor,
         emoji3D:fxManual['3d'],
         emojiAuto,
         autoExcludedFigures:[...autoExcludedFigures],
@@ -3373,7 +3375,7 @@ function neonPixelPath(kind,grid){
   let extent=0;
   for(const cell of cells){
     const x=Math.floor(cell/128)-64,y=cell%128-64;
-    pixels.rect(x,y,1,1);extent=Math.max(extent,Math.abs(x),Math.abs(y),Math.abs(x+1),Math.abs(y+1));
+    pixels.rect(x-.5,y-.5,2,2);extent=Math.max(extent,Math.abs(x-.5),Math.abs(y-.5),Math.abs(x+1.5),Math.abs(y+1.5));
   }
   pixels.extent=extent;
   neonPixels.set(key,pixels);
@@ -3398,10 +3400,12 @@ function drawNeonCopies(ctx,w,h,clock){
     const size=.75+Math.random()*.5;
     neonCopies.push({x:w*(.15+.7*Math.random()),y:h*(.15+.7*Math.random()),
       vx:Math.cos(a)*speed,vy:Math.sin(a)*speed,size,r:base*size,
-      color:Math.random(),turn:0,targetTurn:0,
+      turn:0,targetTurn:0,
       targetSpeed:speed,change:0});
   }
   const d=ctx.getTransform().a;
+  const rgb=emojiPresets.find(p=>p[0]===neonColor)[2].join(",");
+  const color=a=>`rgba(${rgb},${a})`;
   ctx.save();
   try{
     ctx.globalCompositeOperation='lighter';
@@ -3430,16 +3434,15 @@ function drawNeonCopies(ctx,w,h,clock){
       if(p.y<margin){p.y=margin;p.vy=Math.abs(p.vy);}
       if(p.y>h-margin){p.y=h-margin;p.vy=-Math.abs(p.vy);}
       const glow=(.85+.15*(p.size-.75)/.5)*Math.pow(5/Math.max(5,neonCount),.22);
-      const color=(a)=>emojiSceneColor(p.color,a);
       ctx.save();
       // Integer device-pixel cells and origin keep the luminous core crisp.
-      ctx.translate(Math.round(p.x*d)/d,Math.round(p.y*d)/d);
+      ctx.translate((Math.round(p.x*d-cell*.5)+cell*.5)/d,(Math.round(p.y*d-cell*.5)+cell*.5)/d);
       ctx.scale(cell/d,cell/d);
-      ctx.shadowColor=color(glow*.85);ctx.shadowBlur=Math.max(3,cell*2.4);
+      ctx.shadowColor=color(glow*.85);ctx.shadowBlur=Math.max(3,cell*3.2);
       ctx.fillStyle=color(glow*.65);ctx.fill(path);
       ctx.shadowBlur=0;
       ctx.fillStyle=color(1);ctx.fill(path);
-      ctx.fillStyle='rgba(255,255,255,.32)';ctx.fill(path);
+      ctx.fillStyle='rgba(255,255,255,.16)';ctx.fill(path);
       ctx.restore();
     }
   }finally{ctx.restore();}
@@ -5636,6 +5639,7 @@ try{
     backdropBrightness=normalizeVisualRange(saved.backdropBrightness,0,100,25);
     neonCount=normalizeVisualRange(saved.neonCount,0,30,0,1);
     neonSize=normalizeVisualRange(saved.neonSize,50,200,100,1);
+    if(emojiPresets.some(p=>p[0]===saved.neonColor))neonColor=saved.neonColor;
     emoji3D=saved.emoji3D===true;
     emojiAuto=saved.emojiAuto===true;
     autoExcludedFigures=normalizeAutoExcluded(saved.autoExcludedFigures);
@@ -5655,6 +5659,21 @@ function bindCombinedVisualRange(){
   const input=document.getElementById('visualRangeInput');
   const output=document.getElementById('visualRangeValue');
   const neonMode=document.getElementById('neonRangeMode');
+  const colorSelect=document.getElementById('neonColor');
+  for(const [id,label,rgb] of emojiPresets){
+    const option=new Option(label,id);
+    option.style.color='rgb('+rgb.join(',')+')';
+    colorSelect.add(option);
+  }
+  function syncNeonColor(){
+    colorSelect.value=neonColor;
+    colorSelect.style.color='rgb('+emojiPresets.find(p=>p[0]===neonColor)[2].join(',')+')';
+  }
+  syncNeonColor();
+  colorSelect.addEventListener('change',()=>{
+    neonColor=colorSelect.value;syncNeonColor();setting();
+    if(!playing||transportDirect)idle();
+  });
   const rangeId=()=>mode.value==='neon2d'?neonMode.value:mode.value;
 
   const ranges={
@@ -5707,7 +5726,7 @@ function bindCombinedVisualRange(){
   }
 
   function syncMode(){
-    neonMode.hidden=mode.value!=='neon2d';
+    colorSelect.hidden=neonMode.hidden=mode.value!=='neon2d';
     const range=currentRange();
 
     input.min=String(range.min);
