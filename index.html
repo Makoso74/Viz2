@@ -274,7 +274,9 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   width:100%;
 }
 
-#bot .visualRange output{
+#bot .visualRange #visualRangeValue{
+  padding:0;min-width:0;border:0;background:transparent;font-size:inherit;white-space:nowrap;
+  touch-action:manipulation;
   text-align:right;
   font-variant-numeric:tabular-nums;
 }
@@ -411,6 +413,16 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   touch-action:manipulation;
 }
 
+.effectsGrid button[data-cycle]{position:relative;padding-top:1px;padding-bottom:12px;line-height:12px}
+.effectsGrid button[data-cycle]::after{content:attr(data-cycle);position:absolute;bottom:2px;left:0;right:0;font-size:9px;line-height:10px;color:#a9c5d0}
+.effectsGrid button[data-cycle-wait][aria-pressed="true"]{border-color:#55d9ff;color:#a9c5d0;background:#222733;box-shadow:none}
+#fxCycleDialog{box-sizing:border-box;width:min(320px,92vw);max-height:90dvh;overflow:auto;background:#222733;color:#e7eaf0;border:1px solid #55d9ff;border-radius:10px;padding:12px}
+#fxCycleDialog::backdrop{background:#0005}
+#fxCycleDialog form{display:grid;gap:10px}
+#fxCycleDialog label{display:grid;gap:4px;min-width:0;font-size:12px}
+#fxCycleDialog input{width:100%;box-sizing:border-box;font-size:16px}
+#fxCycleDialog .cycleRow{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#fxCycleDialog button{min-height:34px}
 .effectsGrid button[aria-pressed="true"]{
   border-color:#55d9ff;
   background:#16566b;
@@ -526,6 +538,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
     <button type="button" data-fx="contour" aria-pressed="true">Контур</button>
   </div>
 </div>
+<button id="refreshApp" type="button">↻ Обновить</button>
 </div>
 <div class="vizDock">
 <div class="vizTransport">
@@ -554,11 +567,21 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
     aria-label="Толщина контура"
     aria-valuetext="100%">
 
-  <output id="visualRangeValue"
-    for="visualRangeInput">100%</output>
+  <button id="visualRangeValue" type="button" data-range-cycle aria-keyshortcuts="Shift+Enter">100%</button>
 </div>
 </div>
 </div>
+<dialog id="fxCycleDialog" aria-labelledby="fxCycleTitle">
+  <form id="fxCycleForm">
+    <strong id="fxCycleTitle"></strong>
+    <div class="cycleRow">
+      <label>Включён, сек<input id="fxCycleOn" type="number" min="1" max="3600" step="1" required></label>
+      <label>Выключен, сек<input id="fxCycleOff" type="number" min="1" max="3600" step="1" required></label>
+    </div>
+    <div class="cycleRow"><button type="button" id="fxCycleRemove">Убрать цикл</button><button type="submit">Сохранить</button></div>
+    <button type="button" id="fxCycleCancel">Отмена</button>
+  </form>
+</dialog>
 <script>
 (function () {
   'use strict';
@@ -1075,15 +1098,16 @@ function setting(){
       JSON.stringify({
         amp,
         figScale,
-        emojiContourThickness,
-        dotAmplitude,
-        haloFlashStrength,
-        backdropBrightness,
-        neonCount,
-        emoji3D,
+        emojiContourThickness:rangeManual["range:contour"]??emojiContourThickness,
+        dotAmplitude:rangeManual["range:amplitude"]??dotAmplitude,
+        haloFlashStrength:rangeManual["range:flash"]??haloFlashStrength,
+        backdropBrightness:rangeManual["range:photo"]??backdropBrightness,
+        neonCount:rangeManual["range:neon2d"]??neonCount,
+        emoji3D:fxManual['3d'],
         emojiAuto,
         autoExcludedFigures:[...autoExcludedFigures],
-        effects:emojiFX
+        effects:Object.fromEntries(Object.keys(emojiFX).map(key=>[key,fxManual[key]])),
+        effectCycles:fxCycles
       })
     );
   }catch(e){}
@@ -3325,7 +3349,7 @@ function drawNeonCopies(ctx,w,h,clock){
   const now=Number.isFinite(clock)?clock:performance.now();
   const dt=neonClock===null?0:Math.max(0,Math.min(.05,(now-neonClock)/1000));
   neonClock=now;
-  const short=Math.min(w,h),base=short*.085*Math.pow(5/Math.max(5,neonCount),.32);
+  const short=Math.min(w,h),base=short*.085*.7*Math.pow(5/Math.max(5,neonCount),.32);
   while(neonCopies.length<neonCount){
     const a=Math.random()*emojiTau,speed=.035+Math.random()*.055;
     const size=.75+Math.random()*.5;
@@ -3365,7 +3389,7 @@ function drawNeonCopies(ctx,w,h,clock){
       ctx.translate(p.x,p.y);ctx.scale(p.r,p.r);
       ctx.lineWidth=.12;ctx.strokeStyle=color(alpha*.12);ctx.stroke(path);
       ctx.lineWidth=.065;ctx.strokeStyle=color(alpha*.25);ctx.stroke(path);
-      ctx.lineWidth=.025;ctx.strokeStyle=color(alpha);ctx.stroke(path);
+      ctx.lineWidth=.025;ctx.strokeStyle=color(Math.min(1,alpha*1.65));ctx.stroke(path);
       ctx.restore();
     }
   }finally{ctx.restore();}
@@ -4408,49 +4432,24 @@ function updateEmojiAuto(bd,clock,elapsed,beat){
 var emojiEffectsPanel=
   document.getElementById('emojiEffects');
 
-function syncEmojiEffects(){
-  const buttons=emojiEffectsPanel
-    .querySelectorAll('button[data-fx]');
-
-  for(const button of buttons){
-    const key=button.dataset.fx;
-
-    button.setAttribute(
-      'aria-pressed',
-      String(
-        key==='3d'
-          ?emoji3D
-          :emojiFX[key]===true
-      )
-    );
-  }
+const fxButtons=Array.from(emojiEffectsPanel.querySelectorAll('button[data-fx]'));
+const fxManual=Object.create(null),fxCycles=Object.create(null),fxStarts=Object.create(null);
+const rangeManual=Object.create(null);
+let rangeControls=null;
+let fxTrackSerial=-1;
+function fxPosition(){return audio&&Number.isFinite(audio.currentTime)?audio.currentTime:0;}
+function validFXCycle(value){return value&&['on','off'].every(k=>Number.isInteger(value[k])&&value[k]>=1&&value[k]<=3600);}
+function fxPhase(enabled,cycle,start,time){
+  return !!enabled&&(!cycle||Math.max(0,time-start)%(cycle.on+cycle.off)<cycle.on);
 }
-
-emojiEffectsPanel.addEventListener(
-  'click',
-  function(event){
-    const button=event.target.closest(
-      'button[data-fx]'
-    );
-
-    if(!button||
-       !emojiEffectsPanel.contains(button))
-      return;
-
-    const key=button.dataset.fx;
-
-    if(key==='3d'){
-      emoji3D=!emoji3D;
-
-      if(!playing||transportDirect){
-        emojiDepthMix=emoji3D?1:0;
-      }
-    }else{
-      if(!Object.prototype.hasOwnProperty.call(
-        emojiFX,key
-      ))return;
-
-      emojiFX[key]=!emojiFX[key];
+function setFXActive(key,active){
+  if(key==='3d'){
+    if(emoji3D===active)return;
+    emoji3D=active;
+    if(!playing||transportDirect)emojiDepthMix=active?1:0;
+  }else{
+    if(emojiFX[key]===active)return;
+    emojiFX[key]=active;
       if(key==='sparks'&&!emojiFX.sparks)resetFXSparks();
 
       if(key==='arcs'){
@@ -4478,14 +4477,99 @@ emojiEffectsPanel.addEventListener(
         fxRift=0;
         fxRiftTargetAngle=fxRiftAngle;
       }
-    }
-
-    syncEmojiEffects();
-    setting();
-
-    if(!playing||transportDirect)idle();
   }
-);
+}
+function syncEmojiEffects(){
+  for(const button of fxButtons){
+    const key=button.dataset.fx,cycle=fxCycles[key];
+    const active=key==='3d'?emoji3D:emojiFX[key];
+    button.setAttribute('aria-pressed',String(!!fxManual[key]));
+    button.toggleAttribute('data-cycle-wait',!!fxManual[key]&&!active);
+    if(cycle)button.dataset.cycle=cycle.on+'/'+cycle.off;
+    else delete button.dataset.cycle;
+    button.setAttribute('aria-label',button.textContent+(cycle?' '+button.dataset.cycle+(fxManual[key]&&!active?' — пауза цикла':''):''));
+    button.setAttribute('aria-keyshortcuts','Shift+Enter');
+  }
+}
+function updateFXCycles(force=false){
+  const time=fxPosition();
+  if(fxTrackSerial!==loadSerial){
+    fxTrackSerial=loadSerial;
+    for(const key of [...Object.keys(fxManual),...Object.keys(rangeManual)])fxStarts[key]=0;
+    force=true;
+  }
+  for(const button of fxButtons){
+    const key=button.dataset.fx;
+    const active=fxPhase(fxManual[key],fxCycles[key],fxStarts[key]||0,time);
+    if(active!==(key==='3d'?emoji3D:emojiFX[key])){setFXActive(key,active);force=true;}
+  }
+  if(rangeControls)rangeControls.update(time,force);
+  if(force)syncEmojiEffects();
+}
+const fxDialog=document.getElementById('fxCycleDialog');
+const fxOn=document.getElementById('fxCycleOn'),fxOff=document.getElementById('fxCycleOff');
+let fxEditButton=null,fxPress=null,fxSuppress=null;
+function cycleKey(button){return button.dataset.fx||rangeControls.key();}
+function openFXCycle(button){
+  if(fxDialog.open)return;
+  fxEditButton=button;
+  const cycle=fxCycles[cycleKey(button)];
+  document.getElementById('fxCycleTitle').textContent='Цикл '+(button.dataset.fx?button.textContent:rangeControls.label());
+  fxOn.value=cycle?cycle.on:20;fxOff.value=cycle?cycle.off:10;
+  fxDialog.showModal();
+}
+function saveFXCycle(cycle){
+  if(!fxEditButton)return;
+  const key=cycleKey(fxEditButton);
+  if(cycle)fxCycles[key]=cycle;else delete fxCycles[key];
+  fxStarts[key]=fxPosition();
+  updateFXCycles(true);setting();fxDialog.close();
+  if(!playing||transportDirect)idle();
+}
+document.getElementById('fxCycleForm').addEventListener('submit',event=>{
+  event.preventDefault();
+  const cycle={on:fxOn.valueAsNumber,off:fxOff.valueAsNumber};
+  if(validFXCycle(cycle))saveFXCycle(cycle);
+});
+document.getElementById('fxCycleRemove').onclick=()=>saveFXCycle(null);
+document.getElementById('fxCycleCancel').onclick=()=>fxDialog.close();
+fxDialog.addEventListener('close',()=>{const button=fxEditButton;fxEditButton=null;if(button&&!botUI.hidden)button.focus({preventScroll:true});});
+function cancelFXPress(){if(fxPress){clearTimeout(fxPress.timer);fxPress=null;}}
+botUI.addEventListener('pointerdown',event=>{
+  const button=event.target.closest('button[data-fx],button[data-range-cycle]');
+  if(!button||!event.isPrimary||event.button!==0)return;
+  cancelFXPress();fxSuppress=null;
+  const press={button,id:event.pointerId,x:event.clientX,y:event.clientY};
+  fxPress=press;
+  press.timer=setTimeout(()=>{
+    if(fxPress!==press)return;
+    fxSuppress=button;cancelFXPress();openFXCycle(button);
+  },500);
+});
+window.addEventListener('pointermove',event=>{
+  if(fxPress&&event.pointerId===fxPress.id&&Math.hypot(event.clientX-fxPress.x,event.clientY-fxPress.y)>10)cancelFXPress();
+});
+for(const type of ['pointerup','pointercancel'])window.addEventListener(type,event=>{if(fxPress&&event.pointerId===fxPress.id)cancelFXPress();});
+window.addEventListener('blur',cancelFXPress);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelFXPress();});
+botUI.addEventListener('contextmenu',event=>{if(event.target.closest('button[data-fx],button[data-range-cycle]'))event.preventDefault();});
+botUI.addEventListener('keydown',event=>{
+  const button=event.target.closest('button[data-fx],button[data-range-cycle]');
+  if(button&&event.shiftKey&&event.key==='Enter'){
+    event.preventDefault();if(!event.repeat)openFXCycle(button);
+  }
+});
+botUI.addEventListener('click',event=>{
+  const button=event.target.closest('button[data-fx],button[data-range-cycle]');
+  if(!button)return;
+  if(fxSuppress===button&&event.detail!==0){fxSuppress=null;return;}
+  if(fxDialog.open)return;
+  if(button.hasAttribute('data-range-cycle'))return;
+  const key=button.dataset.fx;
+  fxManual[key]=!fxManual[key];fxStarts[key]=fxPosition();
+  updateFXCycles(true);setting();
+  if(!playing||transportDirect)idle();
+});
 
 function renderEmojiPalette(){
   var root=document.getElementById('emojiPalette');
@@ -4627,7 +4711,7 @@ function makeTransportAudio(serial,position){
     if(mediaState==='loading')mediaState='ready';syncControls();
   }
   current.onloadedmetadata=current.oncanplay=markReady;
-  current.ontimeupdate=function(){if(audio!==current||!playing)return;pr.value=current.currentTime;ct.textContent=fmt(current.currentTime)};
+  current.ontimeupdate=function(){if(audio!==current)return;updateFXCycles();if(!playing||transportDirect)idle();if(!playing)return;pr.value=current.currentTime;ct.textContent=fmt(current.currentTime)};
   current.onended=function(){if(audio!==current||mediaState!=='ready')return;resetEmojiFX();resetEmojiAuto();halt();pr.value=current.duration;ct.textContent=fmt(current.duration);syncControls();showUI()};
   current.onerror=function(){if(audio===current)failMedia()};
   current.onpause=function(){
@@ -5167,6 +5251,7 @@ function refreshFXPanelBounds(){
 }
 
 function hideUI(){
+  cancelFXPress();if(fxDialog.open)fxDialog.close();
   if(botUI.contains(document.activeElement))c.focus({preventScroll:true});
   botUI.classList.add('hide');
   botUI.inert=true;
@@ -5188,6 +5273,7 @@ function showUI(){
 }
 function bands(freq){var hz=ac.sampleRate/an.fftSize;function mean(lo,hi){var sum=0,n=0;for(var i=Math.max(1,Math.ceil(lo/hz));i<Math.min(freq.length,Math.ceil(hi/hz));i++){sum+=freq[i];n++}return sum/(Math.max(1,n)*255)}return{bass:mean(20,180),mid:mean(180,2500),high:mean(2500,10000)}}
 function idle(){
+  updateFXCycles();
   drawScene({ctx,w:c.clientWidth,h:c.clientHeight,scale:figScale,intensity:amp,clock:performance.now(),
     emojiTime:audio&&Number.isFinite(audio.currentTime)?audio.currentTime:0},false);
   if(neonCount&&!document.hidden&&anim===null)anim=requestAnimationFrame(loop);
@@ -5218,6 +5304,7 @@ function loop(){
   const dt=Math.min(2.5,Math.max(.1,elapsed/16.667));
   lastFrame=clock;
   anim=requestAnimationFrame(loop);
+  updateFXCycles();
   adaptQuality(elapsed);
   if(!an||!freqBuf)return;
   const admit=readAudioAdmission(clock);
@@ -5355,9 +5442,37 @@ function bindCombinedVisualRange(){
       range.label
     );
 
-    syncValue(range.get());
+    syncValue(rangeManual[rangeKey()]);
+    syncCycleLabel();
   }
 
+  const rangeKey=()=> 'range:'+mode.value;
+  for(const [id,range] of Object.entries(ranges)){
+    const key='range:'+id;
+    rangeManual[key]=range.get();
+    const cycle=saved&&saved.effectCycles&&saved.effectCycles[key];
+    if(validFXCycle(cycle))fxCycles[key]={on:cycle.on,off:cycle.off};
+  }
+  function syncCycleLabel(){
+    const cycle=fxCycles[rangeKey()];
+    const option=mode.selectedOptions[0];
+    if(option){
+      for(const item of mode.options){
+        if(!item.dataset.base)item.dataset.base=item.textContent;
+        const c=fxCycles['range:'+item.value];
+        item.textContent=item.dataset.base+(c?' '+c.on+'/'+c.off:'');
+      }
+    }
+    output.setAttribute('aria-label',currentRange().label+' — настройка цикла'+(cycle?' '+cycle.on+'/'+cycle.off:''));
+  }
+  rangeControls={key:rangeKey,label:()=>currentRange().label,update(time,force){
+    for(const [id,range] of Object.entries(ranges)){
+      const key='range:'+id;
+      const value=fxPhase(true,fxCycles[key],fxStarts[key]||0,time)?rangeManual[key]:range.min;
+      if(range.get()!==value)range.set(value);
+    }
+    if(force)syncCycleLabel();
+  }};
   mode.value='contour';
   syncMode();
 
@@ -5372,7 +5487,8 @@ function bindCombinedVisualRange(){
       range.max,range.min,range.step||5
     );
 
-    range.set(value);
+    rangeManual[rangeKey()]=value;
+    updateFXCycles();
     syncValue(value);
 
     if(!playing||transportDirect)idle();
@@ -5382,9 +5498,22 @@ function bindCombinedVisualRange(){
 }
 
 bindCombinedVisualRange();
+document.getElementById('refreshApp').onclick=()=>{
+  if(audio&&!audio.paused&&!confirm('Воспроизведение прервётся. Обновить?'))return;
+  setting();
+  const url=new URL(location.href);
+  url.searchParams.set('_refresh',Date.now().toString());
+  location.replace(url.href);
+};
 
+for(const button of fxButtons){
+  const key=button.dataset.fx;
+  fxManual[key]=key==='3d'?emoji3D:emojiFX[key];
+  const cycle=saved&&saved.effectCycles&&saved.effectCycles[key];
+  if(validFXCycle(cycle))fxCycles[key]={on:cycle.on,off:cycle.off};
+}
 emojiDepthMix=emoji3D?1:0;
-syncEmojiEffects();
+updateFXCycles(true);
 syncEmojiAuto();
 syncAutoFigures();
 ensureAutoFigure();
