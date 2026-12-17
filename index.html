@@ -3383,13 +3383,15 @@ function drawNeonCopies(ctx,w,h,clock){
       if(p.x>w-margin){p.x=w-margin;p.vx=-Math.abs(p.vx);}
       if(p.y<margin){p.y=margin;p.vy=Math.abs(p.vy);}
       if(p.y>h-margin){p.y=h-margin;p.vy=-Math.abs(p.vy);}
-      const alpha=(.36+.18*(p.size-.75)/.5)*Math.pow(5/Math.max(5,neonCount),.25);
+      const glow=(.85+.15*(p.size-.75)/.5)*Math.pow(5/Math.max(5,neonCount),.22);
       const color=(a)=>emojiSceneColor(p.color,a);
       ctx.save();
       ctx.translate(p.x,p.y);ctx.scale(p.r,p.r);
-      ctx.lineWidth=.12;ctx.strokeStyle=color(alpha*.12);ctx.stroke(path);
-      ctx.lineWidth=.065;ctx.strokeStyle=color(alpha*.25);ctx.stroke(path);
-      ctx.lineWidth=.025;ctx.strokeStyle=color(Math.min(1,alpha*1.65));ctx.stroke(path);
+      ctx.lineWidth=.26;ctx.strokeStyle=color(glow*.055);ctx.stroke(path);
+      ctx.lineWidth=.17;ctx.strokeStyle=color(glow*.11);ctx.stroke(path);
+      ctx.lineWidth=.095;ctx.strokeStyle=color(glow*.24);ctx.stroke(path);
+      ctx.lineWidth=.045;ctx.strokeStyle=color(.95);ctx.stroke(path);
+      ctx.lineWidth=.022;ctx.strokeStyle='rgba(255,255,255,.72)';ctx.stroke(path);
       ctx.restore();
     }
   }finally{ctx.restore();}
