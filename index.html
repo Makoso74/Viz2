@@ -2048,6 +2048,11 @@ function drawContourAccent(ctx,r,size,style,flash){
   }
 }
 
+// Palette-tinted luminous core, shared by both particle renderers.
+function particleCoreRGB(rgb){
+  return rgb.split(',').map(v=>Math.round(Number(v)*.42+255*.58)).join(',');
+}
+
 function drawFXFlow(ctx,r,style,active){
   const kick=active
     ?fxUnit(fxKick)
@@ -2078,10 +2083,10 @@ function drawFXFlow(ctx,r,style,active){
         :emojiFlowColors[k];
 
       const alpha=pass===0
-        ?(.44+.10*drive+.14*kick)
-        :(.74+.10*drive-.10*kick);
+        ?(.56+.10*drive+.20*kick)
+        :(.94+.04*drive+.02*kick);
 
-      ctx.fillStyle='rgba('+rgb+','+fxAlpha(alpha)+')';
+      ctx.fillStyle='rgba('+(pass===1?particleCoreRGB(rgb):rgb)+','+fxAlpha(alpha)+')';
       ctx.beginPath();
       for(let j=0;j<count;j++){
         const i=emojiBins[k*emojiN+j];
@@ -3361,7 +3366,7 @@ function drawNeonCopies(ctx,w,h,clock){
   const path=neonVector(emojiChoice);
   ctx.save();
   try{
-    ctx.globalCompositeOperation='source-over';
+    ctx.globalCompositeOperation='lighter';
     ctx.lineCap='round';ctx.lineJoin='round';
     for(const p of neonCopies){
       p.r+=(base*p.size-p.r)*(1-Math.exp(-dt*5));
@@ -3387,11 +3392,14 @@ function drawNeonCopies(ctx,w,h,clock){
       const color=(a)=>emojiSceneColor(p.color,a);
       ctx.save();
       ctx.translate(p.x,p.y);ctx.scale(p.r,p.r);
-      ctx.lineWidth=.26;ctx.strokeStyle=color(glow*.055);ctx.stroke(path);
-      ctx.lineWidth=.17;ctx.strokeStyle=color(glow*.11);ctx.stroke(path);
-      ctx.lineWidth=.095;ctx.strokeStyle=color(glow*.24);ctx.stroke(path);
-      ctx.lineWidth=.045;ctx.strokeStyle=color(.95);ctx.stroke(path);
-      ctx.lineWidth=.022;ctx.strokeStyle='rgba(255,255,255,.72)';ctx.stroke(path);
+      const core=Math.max(.022,1/p.r),tube=Math.max(.045,1.65/p.r);
+      ctx.shadowColor=color(glow*.65);ctx.shadowBlur=Math.max(4,p.r*.32)*ctx.getTransform().a/p.r;
+      ctx.lineWidth=.26;ctx.strokeStyle=color(glow*.15);ctx.stroke(path);
+      ctx.shadowBlur=0;
+      ctx.lineWidth=.17;ctx.strokeStyle=color(glow*.25);ctx.stroke(path);
+      ctx.lineWidth=.095;ctx.strokeStyle=color(glow*.45);ctx.stroke(path);
+      ctx.lineWidth=tube;ctx.strokeStyle=color(1);ctx.stroke(path);
+      ctx.lineWidth=core;ctx.strokeStyle='rgba(255,255,255,1)';ctx.stroke(path);
       ctx.restore();
     }
   }finally{ctx.restore();}
@@ -4097,17 +4105,17 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
     for(var k=0;k<emojiColorBins;k++){
       var opacity=layer===0
         ?(emojiFX.max
-          ?.19+.065*hit
-          :.115+.025*hit)
+          ?.27+.12*hit
+          :.21+.10*hit)
         :layer===1
-          ?.72+.10*hit
-          :.86+.10*hit;
+          ?.88+.12*hit
+          :.96+.04*hit;
 
       var rgb=emojiFX.rbw
         ?fxRainbow[k%FX_COLORS]
         :emojiFlowColors[k];
 
-      ctx.fillStyle='rgba('+rgb+','+(emojiFX.max?fxAlpha(opacity):opacity)+')';
+      ctx.fillStyle='rgba('+(layer===2?particleCoreRGB(rgb):rgb)+','+(emojiFX.max?fxAlpha(opacity):opacity)+')';
       ctx.beginPath();
       for(var j=0;j<emojiCounts[k];j++){
         var i=emojiBins[k*emojiN+j];
