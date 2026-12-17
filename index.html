@@ -1152,7 +1152,7 @@ try {
 }catch(e){}
 
 var emojiColorBins=24;
-var emojiColors=[],emojiFlowColors=[];
+var emojiColors=[],emojiFlowColors=[],emojiFlowCoreColors=[];
 function emojiPaletteTable(stops,cyclic){
   var segments=cyclic?stops.length:stops.length-1;
   return Array.from({length:emojiColorBins},function(_,i){
@@ -1174,6 +1174,7 @@ function rebuildEmojiPalette(){
   );
   emojiColors=emojiPaletteTable(stops,false);
   emojiFlowColors=emojiPaletteTable(stops,true);
+  emojiFlowCoreColors=emojiFlowColors.map(particleCoreRGB);
 }
 rebuildEmojiPalette();
 
@@ -1195,6 +1196,7 @@ var emojiDepth=new Float32Array(emojiN);
 var emojiScatter=new Float32Array(emojiN*2);
 var emojiShapes=[];
 const neonEmojiCurves=[],neonPixels=new Map(),neonCopies=[];
+const NEON_PIXEL_CACHE_LIMIT=80;
 let neonClock=null;
 var emojiVolumeShapes=[];
 var emojiVolumeFrom=null;
@@ -1220,11 +1222,11 @@ var emoji3D=false,emojiDepthMix=0,emojiDepthTime=null;
 var emojiTiltFrom=0,emojiTiltTo=0;
 
 function updateEmojiDepthMix(time,playing){
+  const target=emoji3D?1:0;
   if(!playing){
     emojiDepthTime=null;
-    return emojiDepthMix;
+    return emojiDepthMix=target;
   }
-  const target=emoji3D?1:0;
   if(emojiDepthTime!==null){
     const dt=time-emojiDepthTime;
     if(dt>=0&&dt<=.25){
@@ -1271,6 +1273,7 @@ const fxArcPower=new Float32Array(FX_ARCS);
 
 
 const fxRainbow=new Array(FX_COLORS);
+const fxRainbowCore=new Array(FX_COLORS);
 
 var fxReady=false;
 var fxTime=0;
@@ -1355,6 +1358,7 @@ function initEmojiFX(){
       Math.round(12+243*g),
       Math.round(12+243*b)
     ].join(',');
+    fxRainbowCore[i]=particleCoreRGB(fxRainbow[i]);
   }
 
   fxReady=true;
@@ -1780,8 +1784,9 @@ function drawFXChroma(ctx,r,size){
           py+=dx*.85;
         }
 
-        ctx.moveTo(px+dot,py);
-        ctx.arc(px,py,dot,0,FX_TAU);
+        const rr=dot*spatialLightFrame[i];
+        ctx.moveTo(px+rr,py);
+        ctx.arc(px,py,rr,0,FX_TAU);
       }
 
       ctx.fill();
@@ -2005,7 +2010,7 @@ function fxFlowDot(r,style){
   )*style.core;
 }
 
-function fxFlowPadding(r,style){
+function fxFlowPadding(r,style,lightMax){
   const kick=fxUnit(fxKick);
 
   const spread=fxFlowSpread(
@@ -2019,7 +2024,7 @@ function fxFlowPadding(r,style){
   return spread+
     Math.max(
       .55,
-      dot*.92
+      dot*.92*lightMax
     );
 }
 
@@ -2038,7 +2043,7 @@ function drawContourAccent(ctx,r,size,style,flash){
       for(let j=0;j<count;j++){
         const i=emojiBins[k*emojiN+j],depth=emojiDepth[i];
         if(depth>.16)continue;
-        const rr=radius*(pass===0?1.25:.80)*(1-.55*depth)*(1-.42*fxUnit(emojiRearShade[i]));
+        const rr=radius*(pass===0?1.25:.80)*(1-.55*depth)*(1-.42*fxUnit(emojiRearShade[i]))*spatialLightFrame[i];
         const x=emojiXY[i*2],y=emojiXY[i*2+1];
         ctx.moveTo(x+rr,y);
         ctx.arc(x,y,rr,0,emojiTau);
@@ -2073,20 +2078,16 @@ function drawFXFlow(ctx,r,style,active){
   // Pass 0: fine dispersed particles.
   // Pass 1: compact luminous micro-centers.
   for(let pass=0;pass<2;pass++){
+    const alpha=fxAlpha(pass===0?(.56+.10*drive+.20*kick):(.94+.04*drive+.02*kick));
     for(let k=0;k<emojiColorBins;k++){
       const count=emojiCounts[k];
 
       if(!count)continue;
 
       const rgb=emojiFX.rbw
-        ?fxRainbow[k%FX_COLORS]
-        :emojiFlowColors[k];
-
-      const alpha=pass===0
-        ?(.56+.10*drive+.20*kick)
-        :(.94+.04*drive+.02*kick);
-
-      ctx.fillStyle='rgba('+(pass===1?particleCoreRGB(rgb):rgb)+','+fxAlpha(alpha)+')';
+        ?(pass===1?fxRainbowCore:fxRainbow)[k%FX_COLORS]
+        :(pass===1?emojiFlowCoreColors:emojiFlowColors)[k];
+      ctx.fillStyle='rgba('+rgb+','+alpha+')';
       ctx.beginPath();
       for(let j=0;j<count;j++){
         const i=emojiBins[k*emojiN+j];
@@ -2102,7 +2103,7 @@ function drawFXFlow(ctx,r,style,active){
 
         // Contour points retain dense micro-centers.
         // Peripheral dust remains less concentrated.
-        const density=1-.55*depth;
+        const density=(1-.55*depth)*spatialLightFrame[i];
 
         const shade=1-.35*rear;
 
@@ -3261,7 +3262,7 @@ function geometryShape(mode){
 
   return out;
 }
-const extraEmojiPaths=[[["r",0,0,0.88,0.88],["s",-0.35,-0.23,0.29,5],["s",0.35,-0.23,0.29,5],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["p",-0.8,0.65,-0.8,-0.15,-0.42,-0.15,-0.1,-0.52,0,-0.9,0.23,-0.82,0.27,-0.24,0.73,-0.24,0.86,-0.06,0.72,0.66,-0.42,0.66,-0.42,-0.15],["p",-0.42,0.66,-0.8,0.66]],[["p",0,-0.96,-0.34,-0.42,-0.32,0.42,0,0.62,0.32,0.42,0.34,-0.42,0,-0.96],["r",0,-0.25,0.17,0.17],["p",-0.32,0.1,-0.65,0.58,-0.32,0.42],["p",0.32,0.1,0.65,0.58,0.32,0.42],["p",-0.18,0.65,0,0.98,0.18,0.65]],[["r",0,0,0.88,0.88],["p",-0.72,-0.48,-0.86,-0.96,-0.34,-0.8],["p",0.72,-0.48,0.86,-0.96,0.34,-0.8],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["p",-0.43,0.46,-0.76,0.2,-0.8,-0.35,-0.55,-0.77,0,-0.9,0.55,-0.77,0.8,-0.35,0.76,0.2,0.43,0.46,0.4,0.78,-0.4,0.78,-0.43,0.46],["r",-0.32,-0.18,0.22,0.24],["r",0.32,-0.18,0.22,0.24],["p",0,0.12,-0.13,0.35,0.13,0.35,0,0.12],["p",-0.25,0.52,-0.25,0.78],["p",0,0.52,0,0.78],["p",0.25,0.52,0.25,0.78],["p",-0.9,0.9,0.9,-0.9],["p",-0.9,-0.9,0.9,0.9]],[["p",-0.83,0.1,-0.85,-0.87,-0.34,-0.55,0.34,-0.55,0.85,-0.87,0.83,0.1,0.55,0.66,0,0.82,-0.55,0.66,-0.83,0.1],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["p",-0.43,0.46,-0.76,0.2,-0.8,-0.35,-0.55,-0.77,0,-0.9,0.55,-0.77,0.8,-0.35,0.76,0.2,0.43,0.46,0.4,0.78,-0.4,0.78,-0.43,0.46],["r",-0.32,-0.18,0.22,0.24],["r",0.32,-0.18,0.22,0.24],["p",0,0.12,-0.13,0.35,0.13,0.35,0,0.12],["p",-0.25,0.52,-0.25,0.78],["p",0,0.52,0,0.78],["p",0.25,0.52,0.25,0.78]],[["p",-0.85,-0.5,-0.65,0.65,0.65,0.65,0.85,-0.5,0.38,-0.08,0,-0.8,-0.38,-0.08,-0.85,-0.5],["p",-0.68,0.42,0.68,0.42],["r",0,0.15,0.12,0.15]],[["r",0,0.12,0.75,0.72],["r",-0.72,-0.15,0.22,0.53],["r",0.72,-0.15,0.22,0.53],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["r",0,0.13,0.22,0.14],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,0.12,0.75,0.72],["p",-0.78,-0.2,-0.85,-0.92,-0.25,-0.52],["p",0.78,-0.2,0.85,-0.92,0.25,-0.52],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.4,0.12,0,0.62,0.4,0.12],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,0.12,0.75,0.72],["r",-0.65,-0.65,0.24,0.24],["r",0.65,-0.65,0.24,0.24],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["r",0,0.2,0.14,0.1],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,0.12,0.75,0.72],["r",-0.32,-0.68,0.18,0.32],["r",0.32,-0.68,0.18,0.32],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["r",0,0.22,0.12,0.1],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,0.12,0.75,0.72],["p",-0.7,-0.3,-0.82,-0.8,-0.3,-0.55],["p",0.7,-0.3,0.82,-0.8,0.3,-0.55],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["r",0,0.25,0.34,0.23],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,0.12,0.75,0.72],["r",-0.82,0,0.17,0.27],["r",0.82,0,0.17,0.27],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["r",0,0.32,0.42,0.25],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,0.12,0.75,0.72],["r",-0.48,-0.65,0.29,0.29],["r",0.48,-0.65,0.29,0.29],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.5,0.25,0,0.43,0.5,0.25],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,0.25,0.72,0.57],["r",0.4,-0.4,0.35,0.35],["p",0.18,-0.65,0.2,-0.95,0.4,-0.75,0.58,-0.95,0.65,-0.62],["p",0.7,-0.45,0.98,-0.3,0.7,-0.18],["r",0.48,-0.45,0.06,0.06],["p",-0.5,0.1,-0.94,-0.4,-0.8,0.35]],[["r",0,0.35,0.66,0.52],["r",0.15,-0.36,0.48,0.48],["r",0.28,-0.42,0.08,0.08],["p",0.55,-0.3,0.92,-0.15,0.55,0],["r",-0.2,0.35,0.25,0.16]],[["r",0,0.25,0.35,0.5],["r",0,-0.38,0.25,0.25],["p",-0.23,-0.45,-0.62,-0.68,-0.9,-0.30000000000000004],["p",-0.23,-0.12,-0.62,-0.35,-0.9,0.03],["p",-0.23,0.21,-0.62,-0.020000000000000018,-0.9,0.36],["p",-0.23,0.54,-0.62,0.31000000000000005,-0.9,0.6900000000000001],["p",0.23,-0.45,0.62,-0.68,0.9,-0.30000000000000004],["p",0.23,-0.12,0.62,-0.35,0.9,0.03],["p",0.23,0.21,0.62,-0.020000000000000018,0.9,0.36],["p",0.23,0.54,0.62,0.31000000000000005,0.9,0.6900000000000001]],[["r",0,0.25,0.42,0.62],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.3,-0.2,-0.55,-0.65,-0.9,-0.85,-0.7,-0.4,-0.55,-0.65,-0.48,-0.95],["p",0.3,-0.2,0.55,-0.65,0.9,-0.85,0.7,-0.4,0.55,-0.65,0.48,-0.95],["r",0,0.6,0.3,0.17]],[["p",-0.2,0.9,0.03,-0.4,0.18,-0.4,0.05,0.9,-0.2,0.9],["p",0,-0.4,-0.475,-0.85,-0.95,-0.35],["p",0,-0.4,-0.3,-0.85,-0.6,-0.35],["p",0,-0.4,0.3,-0.85,0.6,-0.35],["p",0,-0.4,0.475,-0.85,0.95,-0.35]],[["p",0,0,0.9,0.0],["p",0,0,0.4500000000000001,0.7794228634059948],["p",0,0,-0.4499999999999998,0.7794228634059949],["p",0,0,-0.9,1.1021821192326179e-16],["p",0,0,-0.4500000000000004,-0.7794228634059945],["p",0,0,0.4500000000000001,-0.7794228634059948]],[["r",0,-0.3,0.59,0.59],["spiral",0,-0.3,0.55],["p",-0.08,0.28,-0.08,0.95,0.08,0.95,0.08,0.28]],[["r",0,0,0.88,0.88],["s",0,0,0.4,5],["p",0.00031853068429330537,-0.3999998731727339,0.0007007675054452717,-0.8799997209800144],["p",0.380442287974198,-0.12354620803957289,0.8369730335432356,-0.2718016576870603],["p",0.23526869213255003,0.3234944242212521,0.51759112269161,0.7116877332867546],["p",-0.23475317940954357,0.32386871531086586,-0.5164569947009958,0.7125111736839048],["p",-0.38063857169827653,-0.12294013882982245,-0.8374048577362083,-0.2704683054256094]],[["r",0,0,0.88,0.88],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.6,-0.2,-0.85,0.15,-0.65,0.22],["p",0.6,-0.2,0.85,0.15,0.65,0.22],["r",0,0.35,0.45,0.25]],[["r",0,0,0.88,0.88],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["r",0,0.4,0.23,0.35]],[["r",0,0,0.88,0.88],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["r",0.2,0.47,0.2,0.27],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,0,0.88,0.88],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["s",-0.35,-0.2,0.22,4],["s",0.35,-0.2,0.22,4],["r",0,0.4,0.22,0.28]],[["r",0,0,0.88,0.88],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["s",0,-0.65,0.35,8],["r",0,0.35,0.23,0.23]],[["p",0,-0.94,-0.65,-0.68,-0.85,-0.2,-0.5,0.48,0,0.9,0.5,0.48,0.85,-0.2,0.65,-0.68,0,-0.94],["r",-0.36,-0.12,0.25,0.36],["r",0.36,-0.12,0.25,0.36],["p",-0.15,0.5,0.15,0.5]],[["p",-0.72,0.85,-0.72,-0.2,-0.55,-0.7,0,-0.92,0.55,-0.7,0.72,-0.2,0.72,0.85,0.35,0.6,0,0.85,-0.35,0.6,-0.72,0.85],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["r",0,0.35,0.18,0.22]],[["p",-0.75,-0.6,0.75,-0.6,0.75,0.7,-0.75,0.7,-0.75,-0.6],["p",0,-0.6,0,-0.9],["r",0,-0.92,0.08,0.08],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.45,0.3,0.45,0.3,0.45,0.48,-0.45,0.48,-0.45,0.3]],[["r",0,0.1,0.88,0.7],["r",0,0.1,0.5,0.7],["p",0,-0.6,0.1,-0.92,0.3,-0.92],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,0.15,0.72,0.78],["r",-0.34,-0.25,0.31,0.31],["r",0.34,-0.25,0.31,0.31],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.14,0.05,0,0.3,0.14,0.05,-0.14,0.05]],[["r",0,0,0.1,0.75],["r",-0.48,-0.32,0.43,0.55],["r",0.48,-0.32,0.43,0.55],["r",-0.35,0.42,0.32,0.39],["r",0.35,0.42,0.32,0.39]],[["r",0,-0.35,0.65,0.53],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.6,-0.05,-0.78,0.4,-0.6,0.85,-0.48,0.9],["p",-0.4,-0.05,-0.52,0.4,-0.4,0.85,-0.28,0.9],["p",-0.2,-0.05,-0.26,0.4,-0.2,0.85,-0.08000000000000002,0.9],["p",0,-0.05,0.0,0.4,0,0.85,0.12,0.9],["p",0.2,-0.05,0.26,0.4,0.2,0.85,0.32,0.9],["p",0.4,-0.05,0.52,0.4,0.4,0.85,0.52,0.9],["p",0.6,-0.05,0.78,0.4,0.6,0.85,0.72,0.9]],[["r",0,0.2,0.94,0.3],["r",0,-0.12,0.47,0.4],["r",-0.5,0.2,0.08,0.08],["r",0,0.2,0.08,0.08],["r",0.5,0.2,0.08,0.08]],[["r",0,0,0.66,0.66],["r",0,0.05,0.98,0.23]],[["p",0,-0.94,-0.6,-0.72,-0.86,-0.2,-0.7,0.55,0,0.9,0.65,0.65,0.15,0.5,-0.25,0,-0.15,-0.5,0,-0.94]],[["r",0,0,0.58,0.58],["s",0,0,0.98,12]],[["r",0.35,0.35,0.45,0.45],["p",0.05,0.65,-0.9,-0.9,0.65,0.05],["p",-0.1,0.2,-0.7,-0.7]],[["p",-0.2,0.9,-0.2,0.15,-0.65,0.15,-0.65,-0.4,-0.45,-0.4,-0.45,-0.05,-0.2,-0.05,-0.2,-0.9,0.2,-0.9,0.2,0.1,0.45,0.1,0.45,-0.4,0.65,-0.4,0.65,0.3,0.2,0.3,0.2,0.9,-0.2,0.9]],[["r",0,-0.25,0.3,0.3],["s",0,-0.25,0.65,10],["p",0,0.05,0,0.95],["r",-0.25,0.55,0.25,0.12]],[["r",-0.32,-0.32,0.37,0.37],["r",0.32,-0.32,0.37,0.37],["r",-0.32,0.32,0.37,0.37],["r",0.32,0.32,0.37,0.37],["p",0,0,0.1,0.9]],[["p",0.1,-0.95,-0.65,0.15,-0.08,0.15,-0.35,0.95,0.7,-0.25,0.15,-0.25,0.1,-0.95]]];
+const extraEmojiPaths=[[["r",0,0,0.88,0.88],["s",-0.35,-0.23,0.29,5],["s",0.35,-0.23,0.29,5],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["p",-0.8,0.65,-0.8,-0.15,-0.42,-0.15,-0.1,-0.52,0,-0.9,0.23,-0.82,0.27,-0.24,0.73,-0.24,0.86,-0.06,0.72,0.66,-0.42,0.66,-0.42,-0.15],["p",-0.42,0.66,-0.8,0.66]],[["p",0,-0.96,-0.34,-0.42,-0.32,0.42,0,0.62,0.32,0.42,0.34,-0.42,0,-0.96],["r",0,-0.25,0.17,0.17],["p",-0.32,0.1,-0.65,0.58,-0.32,0.42],["p",0.32,0.1,0.65,0.58,0.32,0.42],["p",-0.18,0.65,0,0.98,0.18,0.65]],[["r",0,0,0.88,0.88],["p",-0.72,-0.48,-0.86,-0.96,-0.34,-0.8],["p",0.72,-0.48,0.86,-0.96,0.34,-0.8],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,-0.22,0.78,0.68],["p",-0.43,0.15,-0.43,0.56,-0.32,0.79,0.32,0.79,0.43,0.56,0.43,0.15,-0.43,0.15],["r",-0.32,-0.18,0.22,0.24],["r",0.32,-0.18,0.22,0.24],["p",0,0.12,-0.13,0.35,0.13,0.35,0,0.12],["p",-0.25,0.52,-0.25,0.78],["p",0,0.52,0,0.78],["p",0.25,0.52,0.25,0.78],["p",-0.92,0.72,0.92,-0.72],["p",-0.92,-0.72,0.92,0.72]],[["p",-0.83,0.1,-0.85,-0.87,-0.34,-0.55,0.34,-0.55,0.85,-0.87,0.83,0.1,0.55,0.66,0,0.82,-0.55,0.66,-0.83,0.1],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,-0.22,0.78,0.68],["p",-0.43,0.15,-0.43,0.56,-0.32,0.79,0.32,0.79,0.43,0.56,0.43,0.15,-0.43,0.15],["r",-0.32,-0.18,0.22,0.24],["r",0.32,-0.18,0.22,0.24],["p",0,0.12,-0.13,0.35,0.13,0.35,0,0.12],["p",-0.25,0.52,-0.25,0.78],["p",0,0.52,0,0.78],["p",0.25,0.52,0.25,0.78]],[["p",-0.85,-0.5,-0.65,0.65,0.65,0.65,0.85,-0.5,0.38,-0.08,0,-0.8,-0.38,-0.08,-0.85,-0.5],["p",-0.68,0.42,0.68,0.42],["r",0,0.15,0.12,0.15]],[["r",0,0.06,0.68,0.69],["r",-0.68,-0.13,0.23,0.53],["r",0.68,-0.13,0.23,0.53],["r",-0.29,-0.23,0.1,0.13],["r",0.29,-0.23,0.1,0.13],["r",0,0.3,0.38,0.29],["r",0,0.16,0.18,0.12],["p",-0.25,0.39,0,0.48,0.25,0.39]],[["p",0,0.79,-0.68,0.35,-0.77,-0.24,-0.48,-0.56,0,-0.64,0.48,-0.56,0.77,-0.24,0.68,0.35,0,0.79],["p",-0.69,-0.22,-0.83,-0.95,-0.22,-0.56,-0.69,-0.22],["p",0.69,-0.22,0.83,-0.95,0.22,-0.56,0.69,-0.22],["r",-0.33,-0.15,0.12,0.08],["r",0.33,-0.15,0.12,0.08],["r",0,0.43,0.13,0.1],["p",-0.27,0.48,0,0.6,0.27,0.48]],[["r",0,0.08,0.76,0.73],["r",-0.6,-0.63,0.26,0.25],["r",0.6,-0.63,0.26,0.25],["r",-0.33,-0.17,0.25,0.31],["r",0.33,-0.17,0.25,0.31],["r",-0.33,-0.17,0.09,0.12],["r",0.33,-0.17,0.09,0.12],["r",0,0.24,0.15,0.11],["p",-0.23,0.38,0,0.47,0.23,0.38]],[["r",0,0.23,0.66,0.59],["r",-0.3,-0.57,0.2,0.43],["r",0.3,-0.57,0.2,0.43],["r",-0.27,0.04,0.1,0.14],["r",0.27,0.04,0.1,0.14],["r",0,0.38,0.12,0.09],["p",-0.2,0.49,0,0.42,0.2,0.49],["r",-0.3,-0.57,0.08,0.3],["r",0.3,-0.57,0.08,0.3]],[["r",0,0.09,0.73,0.7],["p",-0.62,-0.28,-0.84,-0.64,-0.45,-0.68,-0.62,-0.28],["p",0.62,-0.28,0.84,-0.64,0.45,-0.68,0.62,-0.28],["r",-0.31,-0.17,0.1,0.13],["r",0.31,-0.17,0.1,0.13],["r",0,0.29,0.35,0.24],["r",-0.14,0.29,0.07,0.09],["r",0.14,0.29,0.07,0.09]],[["r",0,0.04,0.67,0.72],["r",-0.7,0.02,0.24,0.3],["r",0.7,0.02,0.24,0.3],["r",-0.25,-0.2,0.12,0.16],["r",0.25,-0.2,0.12,0.16],["r",0,0.32,0.42,0.3],["p",-0.27,0.37,0,0.49,0.27,0.37],["r",-0.12,0.15,0.05,0.04],["r",0.12,0.15,0.05,0.04]],[["r",0,0.24,0.72,0.53],["r",-0.44,-0.3,0.34,0.39],["r",0.44,-0.3,0.34,0.39],["r",-0.44,-0.31,0.12,0.17],["r",0.44,-0.31,0.12,0.17],["p",-0.5,0.29,-0.25,0.42,0,0.45,0.25,0.42,0.5,0.29]],[["r",0,0.25,0.72,0.57],["r",0.4,-0.4,0.35,0.35],["p",0.18,-0.65,0.2,-0.95,0.4,-0.75,0.58,-0.95,0.65,-0.62],["p",0.7,-0.45,0.98,-0.3,0.7,-0.18],["r",0.48,-0.45,0.06,0.06],["p",-0.5,0.1,-0.94,-0.4,-0.8,0.35]],[["r",0,0.35,0.66,0.52],["r",0.15,-0.36,0.48,0.48],["r",0.28,-0.42,0.08,0.08],["p",0.55,-0.3,0.92,-0.15,0.55,0],["r",-0.2,0.35,0.25,0.16]],[["r",0,0.25,0.35,0.5],["r",0,-0.38,0.25,0.25],["p",-0.23,-0.45,-0.62,-0.68,-0.9,-0.30000000000000004],["p",-0.23,-0.12,-0.62,-0.35,-0.9,0.03],["p",-0.23,0.21,-0.62,-0.020000000000000018,-0.9,0.36],["p",-0.23,0.54,-0.62,0.31000000000000005,-0.9,0.6900000000000001],["p",0.23,-0.45,0.62,-0.68,0.9,-0.30000000000000004],["p",0.23,-0.12,0.62,-0.35,0.9,0.03],["p",0.23,0.21,0.62,-0.020000000000000018,0.9,0.36],["p",0.23,0.54,0.62,0.31000000000000005,0.9,0.6900000000000001]],[["r",0,0.25,0.42,0.62],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.3,-0.2,-0.55,-0.65,-0.9,-0.85,-0.7,-0.4,-0.55,-0.65,-0.48,-0.95],["p",0.3,-0.2,0.55,-0.65,0.9,-0.85,0.7,-0.4,0.55,-0.65,0.48,-0.95],["r",0,0.6,0.3,0.17]],[["p",-0.2,0.9,0.03,-0.4,0.18,-0.4,0.05,0.9,-0.2,0.9],["p",0,-0.4,-0.475,-0.85,-0.95,-0.35],["p",0,-0.4,-0.3,-0.85,-0.6,-0.35],["p",0,-0.4,0.3,-0.85,0.6,-0.35],["p",0,-0.4,0.475,-0.85,0.95,-0.35]],[["p",0,0,0.9,0.0],["p",0,0,0.4500000000000001,0.7794228634059948],["p",0,0,-0.4499999999999998,0.7794228634059949],["p",0,0,-0.9,1.1021821192326179e-16],["p",0,0,-0.4500000000000004,-0.7794228634059945],["p",0,0,0.4500000000000001,-0.7794228634059948]],[["r",0,-0.3,0.59,0.59],["spiral",0,-0.3,0.55],["p",-0.08,0.28,-0.08,0.95,0.08,0.95,0.08,0.28]],[["r",0,0,0.88,0.88],["s",0,0,0.4,5],["p",0.00031853068429330537,-0.3999998731727339,0.0007007675054452717,-0.8799997209800144],["p",0.380442287974198,-0.12354620803957289,0.8369730335432356,-0.2718016576870603],["p",0.23526869213255003,0.3234944242212521,0.51759112269161,0.7116877332867546],["p",-0.23475317940954357,0.32386871531086586,-0.5164569947009958,0.7125111736839048],["p",-0.38063857169827653,-0.12294013882982245,-0.8374048577362083,-0.2704683054256094]],[["r",0,0,0.88,0.88],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.6,-0.2,-0.85,0.15,-0.65,0.22],["p",0.6,-0.2,0.85,0.15,0.65,0.22],["r",0,0.35,0.45,0.25]],[["r",0,0,0.88,0.88],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["r",0,0.4,0.23,0.35]],[["r",0,0,0.88,0.88],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["r",0.2,0.47,0.2,0.27],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,0,0.88,0.88],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["s",-0.35,-0.2,0.22,4],["s",0.35,-0.2,0.22,4],["r",0,0.4,0.22,0.28]],[["r",0,0,0.88,0.88],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["s",0,-0.65,0.35,8],["r",0,0.35,0.23,0.23]],[["r",0,-0.12,0.77,0.78],["p",-0.6,-0.34,-0.39,-0.43,-0.12,-0.05,-0.2,0.15,-0.43,0.12,-0.6,-0.34],["p",0.6,-0.34,0.39,-0.43,0.12,-0.05,0.2,0.15,0.43,0.12,0.6,-0.34],["p",-0.17,0.42,0,0.46,0.17,0.42]],[["p",-0.73,0.78,-0.75,-0.15,-0.62,-0.57,-0.32,-0.82,0,-0.91,0.32,-0.82,0.62,-0.57,0.75,-0.15,0.73,0.78,0.38,0.55,0,0.82,-0.38,0.55,-0.73,0.78],["r",-0.3,-0.24,0.13,0.19],["r",0.3,-0.24,0.13,0.19],["r",0,0.23,0.2,0.25],["p",-0.7,0.05,-0.94,0.32,-0.76,0.48],["p",0.7,0.05,0.94,0.32,0.76,0.48]],[["p",-0.68,-0.62,0.68,-0.62,0.78,-0.52,0.78,0.6,0.68,0.7,-0.68,0.7,-0.78,0.6,-0.78,-0.52,-0.68,-0.62],["p",0,-0.62,0,-0.88],["r",0,-0.91,0.1,0.1],["r",-0.34,-0.22,0.17,0.17],["r",0.34,-0.22,0.17,0.17],["p",-0.45,0.3,0.45,0.3,0.45,0.48,-0.45,0.48,-0.45,0.3],["r",-0.83,0.03,0.12,0.27],["r",0.83,0.03,0.12,0.27]],[["r",0,0.1,0.88,0.7],["r",0,0.1,0.5,0.7],["p",0,-0.6,0.1,-0.92,0.3,-0.92],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.48,0.22,-0.28,0.45,0,0.52,0.28,0.45,0.48,0.22]],[["r",0,0.15,0.72,0.78],["r",-0.34,-0.25,0.31,0.31],["r",0.34,-0.25,0.31,0.31],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.14,0.05,0,0.3,0.14,0.05,-0.14,0.05]],[["r",0,0,0.1,0.75],["r",-0.48,-0.32,0.43,0.55],["r",0.48,-0.32,0.43,0.55],["r",-0.35,0.42,0.32,0.39],["r",0.35,0.42,0.32,0.39]],[["r",0,-0.35,0.65,0.53],["r",-0.34,-0.24,0.12,0.16],["r",0.34,-0.24,0.12,0.16],["p",-0.6,-0.05,-0.78,0.4,-0.6,0.85,-0.48,0.9],["p",-0.4,-0.05,-0.52,0.4,-0.4,0.85,-0.28,0.9],["p",-0.2,-0.05,-0.26,0.4,-0.2,0.85,-0.08000000000000002,0.9],["p",0,-0.05,0.0,0.4,0,0.85,0.12,0.9],["p",0.2,-0.05,0.26,0.4,0.2,0.85,0.32,0.9],["p",0.4,-0.05,0.52,0.4,0.4,0.85,0.52,0.9],["p",0.6,-0.05,0.78,0.4,0.6,0.85,0.72,0.9]],[["r",0,0.2,0.94,0.3],["r",0,-0.12,0.47,0.4],["r",-0.5,0.2,0.08,0.08],["r",0,0.2,0.08,0.08],["r",0.5,0.2,0.08,0.08]],[["r",0,0,0.66,0.66],["r",0,0.05,0.98,0.23]],[["p",0,-0.94,-0.6,-0.72,-0.86,-0.2,-0.7,0.55,0,0.9,0.65,0.65,0.15,0.5,-0.25,0,-0.15,-0.5,0,-0.94]],[["r",0,0,0.58,0.58],["s",0,0,0.98,12]],[["r",0.35,0.35,0.45,0.45],["p",0.05,0.65,-0.9,-0.9,0.65,0.05],["p",-0.1,0.2,-0.7,-0.7]],[["p",-0.2,0.9,-0.2,0.15,-0.65,0.15,-0.65,-0.4,-0.45,-0.4,-0.45,-0.05,-0.2,-0.05,-0.2,-0.9,0.2,-0.9,0.2,0.1,0.45,0.1,0.45,-0.4,0.65,-0.4,0.65,0.3,0.2,0.3,0.2,0.9,-0.2,0.9]],[["r",0,-0.25,0.3,0.3],["s",0,-0.25,0.65,10],["p",0,0.05,0,0.95],["r",-0.25,0.55,0.25,0.12]],[["r",-0.32,-0.32,0.37,0.37],["r",0.32,-0.32,0.37,0.37],["r",-0.32,0.32,0.37,0.37],["r",0.32,0.32,0.37,0.37],["p",0,0,0.1,0.9]],[["p",0.1,-0.95,-0.65,0.15,-0.08,0.15,-0.35,0.95,0.7,-0.25,0.15,-0.25,0.1,-0.95]]];
 function isGeometry(kind){return kind>=6&&kind<36;}
 function emojiShape(kind) {
   if(emojiShapes[kind])return emojiShapes[kind];
@@ -3323,7 +3324,12 @@ function emojiShape(kind) {
 // Cache one deduplicated pixel contour per shape and grid resolution.
 function neonPixelPath(kind,grid){
   const key=kind*64+grid;
-  if(neonPixels.has(key))return neonPixels.get(key);
+  if(neonPixels.has(key)){
+    const cached=neonPixels.get(key);
+    neonPixels.delete(key);
+    neonPixels.set(key,cached);
+    return cached;
+  }
   const flat=emojiShape(kind),cells=new Set();
   let px,py;
   const mark=(x,y)=>cells.add((x+64)*128+y+64);
@@ -3362,6 +3368,7 @@ function neonPixelPath(kind,grid){
   const pixels=new Path2D();
   for(const cell of cells)pixels.rect(Math.floor(cell/128)-64,cell%128-64,1,1);
   neonPixels.set(key,pixels);
+  if(neonPixels.size>NEON_PIXEL_CACHE_LIMIT)neonPixels.delete(neonPixels.keys().next().value);
   return pixels;
 }
 function setNeonCount(value){
@@ -3428,6 +3435,181 @@ function drawNeonCopies(ctx,w,h,clock){
     }
   }finally{ctx.restore();}
 }
+// Spatial components share the existing particle budget and morph buffers.
+// Body primitives: ellipsoid or rounded radial surface; details: swept tubes.
+const spatialFaceRelief={40:{1:[.25,-.15],2:[.045,-.69],3:[.045,-.69],4:[.035,-.65],5:[.035,-.43],6:[.035,-.43],7:[.035,-.43],8:[.065,.28],9:[.065,.28]},42:{1:[.25,-.15],2:[.045,-.69],3:[.045,-.69],4:[.035,-.65],5:[.035,-.43],6:[.035,-.43],7:[.035,-.43]},64:{1:[.045,-.67],2:[.045,-.67],3:[.035,-.48]},66:{3:[.045,-.47],4:[.045,-.47],5:[.035,-.47]},44:{5:[.24,-.48],6:[.10,-.72],7:[.04,-.69]},45:{5:[.10,-.63]},48:{5:[.19,-.49],6:[.04,-.69],7:[.04,-.69]},49:{5:[.20,-.45],6:[.04,-.66],7:[.04,-.62],8:[.04,-.62]}};
+const spatialBodyParts={
+  36:[0],37:[0,1],38:[0,2,3],39:[0,1,2],40:[0,1],41:[0],42:[0,1],43:[0],
+  44:[0,1,2,5,6],45:[0,1,2,5],46:[0,1,2],47:[0,1,2],48:[0,1,2,5],49:[0,1,2,5],50:[0,1,2],
+  51:[0,1],52:[0,1],53:[0,1],54:[0],55:[0],56:[],57:[0],58:[0],59:[0],60:[0],61:[0],
+  62:[0],63:[0],64:[0],65:[0],66:[0,2,6,7],67:[0],68:[0],69:[0,1,2,3,4],70:[0],71:[0,1],
+  72:[0],73:[0],74:[0],75:[0],76:[0],77:[0],78:[0,1,2,3],79:[0]
+};
+const spatialMotionWeights=[],spatialLightWeights=[];
+// Motion channels: vertical displacement, lateral displacement, wing hinge.
+const spatialDetailMotion={
+  37:{"0":[-0.25,0,0]},
+  41:{"3":[0.45,0,0]},
+  43:{"0":[-0.25,0,0],"2":[-0.6,0,0]},
+  44:{"1":[0,-0.55,0],"2":[0,0.55,0]},
+  45:{"1":[0,-0.45,0],"2":[0,0.45,0]},
+  46:{"1":[0,-0.4,0],"2":[0,0.4,0]},
+  47:{"1":[0,-0.55,0],"2":[0,0.55,0],"7":[0,-0.55,0],"8":[0,0.55,0]},
+  48:{"1":[0,-0.4,0],"2":[0,0.4,0]},
+  49:{"1":[0,-0.4,0],"2":[0,0.4,0]},
+  50:{"1":[-0.35,0,0],"2":[-0.35,0,0],"3":[-0.35,0,0],"4":[-0.35,0,0]},
+  51:{"2":[-0.6,0,0],"5":[0,-0.65,0]},
+  52:{"4":[0,-0.55,0]},
+  54:{"3":[0,-0.6,0],"4":[0,0.6,0]},
+  55:{"1":[0,-0.8,0],"2":[0,-0.5,0],"3":[0,0.5,0],"4":[0,0.8,0]},
+  56:{"0":[0,0.35,0],"1":[0,-0.35,0],"2":[0,0.35,0],"3":[0,-0.35,0],"4":[0,0.35,0],"5":[0,-0.35,0]},
+  57:{"1":[-0.25,0,0]},
+  59:{"3":[0.6,-0.25,0],"4":[0.6,0.25,0],"5":[0.35,0,0]},
+  60:{"3":[0.55,0,0]},
+  61:{"3":[0.65,0,0]},
+  62:{"3":[-0.45,0,0],"4":[-0.45,0,0]},
+  63:{"3":[-0.9,0,0]},
+  64:{"3":[0.35,0,0]},
+  65:{"4":[0,-0.7,0],"5":[0,0.7,0]},
+  66:{"1":[-0.4,0,0],"2":[-0.4,0,0]},
+  67:{"2":[-0.4,0,0]},
+  68:{"1":[-0.25,0,0],"2":[-0.25,0,0],"3":[-0.25,0,0],"4":[-0.25,0,0]},
+  71:{"2":[0.4,0,0],"3":[0.4,0,0],"4":[0.4,0,0]},
+  74:{"1":[-0.35,0,0]},
+  75:{"1":[0,-0.6,0],"2":[0,-0.6,0]},
+  77:{"1":[-0.35,0,0],"3":[0,-0.5,0]},
+  78:{"0":[0,-0.3,0],"1":[0,0.3,0],"2":[0,-0.3,0],"3":[0,0.3,0]}
+};
+function spatialMotionPart(kind,j){
+  if(kind===36&&(j===1||j===2))return [1,0,0];
+  if(kind===38&&j===4)return [1,0,0];
+  if(kind===39&&(j===1||j===2))return [-.65,0,0];
+  if((kind===40||kind===42)&&(j===1||j>=5&&j<=7))return [.65,0,0];
+  if(kind===53&&j>=2)return [0,j<6?-1:1,0];
+  if(kind===69&&j>=1)return [0,0,j%2?-1:1];
+  if(kind===70&&j>=3)return [0,(j-6)/3,0];
+  return spatialDetailMotion[kind]?.[j]||null;
+}
+function buildSpatialEmoji(kind,out){
+  const motion=new Float32Array(emojiN*3);
+  spatialMotionWeights[kind]=motion;
+  const light=new Float32Array(emojiN);
+  spatialLightWeights[kind]=light;
+  const defs=extraEmojiPaths[kind-36],curves=neonEmojiCurves[kind];
+  const bodies=new Set(spatialBodyParts[kind]);
+  const face=[36,39,40,41,42,44,45,46,47,48,49,50,59,60,61,62,63,64,65,66,67,68].includes(kind);
+  const parts=defs.map((d,j)=>{
+    const ring=d[0]==='r',body=bodies.has(j),curve=curves[j];
+    let cx=0,cy=0,rx=0,ry=0;
+    if(ring){[cx,cy,rx,ry]=d.slice(1);}
+    else{
+      const pts=Array.from({length:64},(_,i)=>curve.fn(i/64));
+      const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
+      cx=(Math.min(...xs)+Math.max(...xs))/2;cy=(Math.min(...ys)+Math.max(...ys))/2;
+      rx=(Math.max(...xs)-Math.min(...xs))/2;ry=(Math.max(...ys)-Math.min(...ys))/2;
+    }
+    const closed=Math.hypot(...curve.fn(0).map((x,k)=>x-curve.fn(1)[k]))<.04;
+    const cap=body&&!ring&&!closed&&((kind===38&&j>0)||(kind===39&&j>0)||(kind===45&&j>0)||(kind===48&&j>0));
+    const solid=body&&(ring||closed||cap);
+    const relief=spatialFaceRelief[kind]?.[j];
+    const rz=relief?relief[0]:kind===66&&j===0?.43:solid?Math.max(.09,Math.min(rx,ry)*(j===0?.90:.65)):.05;
+    return {curve,ring,solid,body,cap,cx,cy,rx,ry,rz,relief,weight:curve.weight};
+  });
+  const total=parts.reduce((sum,p)=>sum+p.weight,0),golden=Math.PI*(3-Math.sqrt(5));
+  let first=0,cumulative=0;
+  for(let j=0;j<parts.length;j++){
+    const part=parts[j];cumulative+=part.weight;
+    const end=j===parts.length-1?emojiN:Math.ceil(emojiN*cumulative/total-.5);
+    const count=end-first;
+    const motionPart=spatialMotionPart(kind,j);
+    for(let i=first;i<end;i++){
+      const k=i-first,p=i*EMOJI_STRIDE,t=(k+.5)/count;
+      const u=emojiHash(i+31001),v=emojiHash(i+32003);
+      let x,y,z;
+      light[i]=part.solid?(k%4===0?.68:1):part.body?1:1.16;
+      if(part.solid){
+        // Separate interior and surface samples, never duplicate a point.
+        const interior=k%4===0;
+        const layerCount=interior?Math.ceil(count/4):count-Math.ceil(count/4);
+        const layerIndex=interior?Math.floor(k/4):k-Math.floor(k/4)-1;
+        const rad=interior?Math.cbrt(Math.max(.001,v)):.82+.18*Math.pow(v,.30);
+        const zz=1-2*(layerIndex+.5)/layerCount,a=layerIndex*golden+(interior?.7:0),rr=Math.sqrt(Math.max(0,1-zz*zz));
+        if(kind===66&&j===0){
+          const dx=rr*Math.cos(a),dy=rr*Math.sin(a);
+          const norm=Math.pow(Math.pow(Math.abs(dx),6)+Math.pow(Math.abs(dy),6)+Math.pow(Math.abs(zz),6),1/6)||1;
+          x=part.cx+part.rx*rad*dx/norm;
+          y=part.cy+part.ry*rad*dy/norm;
+        }else if(part.ring){
+          x=part.cx+part.rx*rad*rr*Math.cos(a);y=part.cy+part.ry*rad*rr*Math.sin(a);
+        }else{
+          const phase=(a/emojiTau)%1;
+          let xy;
+          if(part.cap&&phase>.8){
+            const end=part.curve.fn(1),start=part.curve.fn(0),f=(phase-.8)/.2;
+            xy=[end[0]+(start[0]-end[0])*f,end[1]+(start[1]-end[1])*f];
+          }else xy=part.curve.fn(part.cap?phase/.8:phase);
+          x=part.cx+(xy[0]-part.cx)*rad*rr;y=part.cy+(xy[1]-part.cy)*rad*rr;
+        }
+        z=part.rz*rad*zz;
+        if(kind===66&&j===0){
+          const norm=Math.pow(Math.pow(Math.abs(rr*Math.cos(a)),6)+Math.pow(Math.abs(rr*Math.sin(a)),6)+Math.pow(Math.abs(zz),6),1/6)||1;
+          z/=norm;
+        }
+      }else{
+        // Round cross-section swept along each feature, with facial relief.
+        const xy=part.curve.fn(t),lo=part.curve.fn(Math.max(0,t-.002)),hi=part.curve.fn(Math.min(1,t+.002));
+        const dx=hi[0]-lo[0],dy=hi[1]-lo[1],len=Math.hypot(dx,dy)||1;
+        const a=k*golden,r=(part.body?.085:.035)*Math.sqrt(v);
+        x=xy[0]-dy/len*r*Math.cos(a);y=xy[1]+dx/len*r*Math.cos(a);
+        z=r*Math.sin(a);
+        if(face&&!part.body){
+          const b=parts[0],nx=(x-b.cx)/Math.max(.1,b.rx),ny=(y-b.cy)/Math.max(.1,b.ry);
+          z-=b.rz*Math.sqrt(Math.max(.04,1-nx*nx-ny*ny))+.045;
+        }
+        // A planetary ring is a tilted annulus, not a flattened ellipse with random depth.
+        if(kind===72&&j===1){
+          const angle=t*emojiTau, radius=.80+.20*u, tilt=.30;
+          x=radius*Math.cos(angle);
+          y=.05+radius*Math.sin(angle)*Math.sin(tilt)+r*Math.cos(a);
+          z=radius*Math.sin(angle)*Math.cos(tilt)+r*Math.sin(a);
+        }
+        // Football seams conform to the sphere rather than floating in its centre.
+        if(kind===38&&j===1)z-=.29;
+        if(kind===53&&j>=2)z+=.10*Math.sin(t*Math.PI);
+        if(kind===58&&j>0){
+          const radius=.88, q=Math.hypot(x,y);
+          if(q>radius){x*=radius/q;y*=radius/q;}
+          z=-Math.sqrt(Math.max(0,radius*radius-x*x-y*y))*.90-.015+r*Math.sin(a)*.3;
+        }
+        // Lollipop spiral follows the front of its rounded candy head.
+        if(kind===57&&j===1){
+          const q=Math.hypot(x,y+.30)/.59;
+          z=-.59*.90*Math.sqrt(Math.max(.02,1-q*q))-.035+r*Math.sin(a)*.3;
+        }
+      }
+      if(part.relief){
+        if(part.solid)z+=part.relief[1];
+        else z=part.relief[1]+z*part.relief[0]/(part.body?.085:.035);
+      }
+      if(motionPart){
+        const m=i*3, taper=kind===70?t:kind===53||kind===38?Math.sin(t*Math.PI):1;
+        motion[m]=motionPart[0]*taper;
+        motion[m+1]=motionPart[1]*taper;
+        motion[m+2]=motionPart[2];
+      }
+      out[p]=x;out[p+1]=y;out[p+5]=z;
+      if(part.solid){
+        const dx=(x-part.cx)/Math.max(.09,part.rx),dy=(y-part.cy)/Math.max(.09,part.ry);
+        const length=Math.max(1,Math.hypot(dx,dy));
+        out[p+2]=dx/length*emojiDepth[i]*.32;out[p+3]=dy/length*emojiDepth[i]*.32;
+      }else{
+        out[p+2]=emojiScatter[i*2]*.35;out[p+3]=emojiScatter[i*2+1]*.35;
+      }
+      out[p+4]=t;
+    }
+    first=end;
+  }
+}
 function emojiVolumeShape(kind){
   if(emojiVolumeShapes[kind]){
     return emojiVolumeShapes[kind];
@@ -3443,11 +3625,7 @@ function emojiVolumeShape(kind){
   const out=new Float32Array(flat);
 
   if(kind>=36){
-    for(let i=0;i<emojiN;i++){
-      const p=i*EMOJI_STRIDE,x=flat[p],y=flat[p+1];
-      const depth=.12+.24*Math.sqrt(Math.max(0,1-Math.min(1,x*x+y*y)));
-      out[p+5]=(emojiHash(i+33007)*2-1)*depth;
-    }
+    buildSpatialEmoji(kind,out);
     return emojiVolumeShapes[kind]=out;
   }
   const golden=Math.PI*(3-Math.sqrt(5));
@@ -3626,82 +3804,75 @@ function emojiVerticalBounds(points){
   return {min,max};
 }
 var emojiFromBounds,emojiToBounds;
+const emojiBoundsCache=[];
+const spatialMotionZero=new Float32Array(emojiN*3);
+let spatialMotionFrom=spatialMotionZero,spatialMotionTo=spatialMotionZero;
+const spatialLightNeutral=new Float32Array(emojiN).fill(1), spatialLightFrame=new Float32Array(emojiN).fill(1);
+let spatialLightFrom=spatialLightNeutral,spatialLightTo=spatialLightNeutral;
+// Reuse one private snapshot per channel; cached shapes are never written.
+let emojiMorphSnapshot=null;
 function emojiSelect(kind,clock,playing){
   if(emojiTo&&playing){
     const f=emojiProgress(clock);
-
-    const flat=new Float32Array(
-      emojiTo.length
-    );
-
-    const volume=new Float32Array(
-      emojiTo.length
-    );
-
-    const volumeFrom=
-      emojiVolumeFrom||emojiFrom;
-
-    const volumeTo=
-      emojiVolumeTo||emojiTo;
-
-    for(let i=0;i<flat.length;i++){
-      flat[i]=lerp(
-        emojiFrom[i],
-        emojiTo[i],
-        f
-      );
-
-      volume[i]=lerp(
-        volumeFrom[i],
-        volumeTo[i],
-        f
-      );
+    if(f===1){
+      emojiFrom=emojiTo;
+      emojiVolumeFrom=emojiVolumeTo;
+      spatialMotionFrom=spatialMotionTo;
+      spatialLightFrom=spatialLightTo;
+      emojiTiltFrom=emojiTiltTo;
+      emojiFromBounds=emojiToBounds;
+    }else if(f>0){
+      const snapshot=emojiMorphSnapshot||(emojiMorphSnapshot={
+        flat:new Float32Array(emojiTo.length),
+        volume:new Float32Array(emojiTo.length),
+        weights:new Float32Array(spatialMotionZero.length),
+        light:new Float32Array(emojiN),bounds:{min:0,max:0}
+      });
+      const {flat,volume,weights,light,bounds}=snapshot;
+      const volumeFrom=emojiVolumeFrom||emojiFrom;
+      const volumeTo=emojiVolumeTo||emojiTo;
+      // In-place interpolation is safe: each output reads only its own index.
+      for(let i=0;i<flat.length;i++){
+        flat[i]=lerp(emojiFrom[i],emojiTo[i],f);
+        volume[i]=lerp(volumeFrom[i],volumeTo[i],f);
+      }
+      for(let i=0;i<weights.length;i++)weights[i]=lerp(spatialMotionFrom[i],spatialMotionTo[i],f);
+      for(let i=0;i<light.length;i++)light[i]=lerp(spatialLightFrom[i],spatialLightTo[i],f);
+      spatialMotionFrom=weights;
+      spatialLightFrom=light;
+      emojiFrom=flat;
+      emojiVolumeFrom=volume;
+      emojiTiltFrom=lerp(emojiTiltFrom,emojiTiltTo,f);
+      bounds.min=lerp(emojiFromBounds.min,emojiToBounds.min,f);
+      bounds.max=lerp(emojiFromBounds.max,emojiToBounds.max,f);
+      emojiFromBounds=bounds;
     }
-
-    emojiFrom=flat;
-    emojiVolumeFrom=volume;
-
-    emojiTiltFrom=lerp(
-      emojiTiltFrom,
-      emojiTiltTo,
-      f
-    );
-
-    emojiFromBounds={
-      min:lerp(
-        emojiFromBounds.min,
-        emojiToBounds.min,
-        f
-      ),
-      max:lerp(
-        emojiFromBounds.max,
-        emojiToBounds.max,
-        f
-      )
-    };
   }
 
   emojiChoice=kind;
 
   emojiTo=emojiShape(kind);
   emojiVolumeTo=emojiVolumeShape(kind);
+  spatialMotionTo=spatialMotionWeights[kind]||spatialMotionZero;
+  spatialLightTo=spatialLightWeights[kind]||spatialLightNeutral;
 
   emojiStart=clock;
 
-  emojiToBounds=
-    emojiVerticalBounds(emojiTo);
+  emojiToBounds=emojiBoundsCache[kind]||(emojiBoundsCache[kind]=emojiVerticalBounds(emojiTo));
 
   emojiTiltTo=isGeometry(kind)?1:.30;
 
   if(!playing||!emojiFrom){
     emojiFrom=emojiTo;
     emojiVolumeFrom=emojiVolumeTo;
+    spatialMotionFrom=spatialMotionTo;
+    spatialLightFrom=spatialLightTo;
 
     emojiFromBounds=emojiToBounds;
     emojiTiltFrom=emojiTiltTo;
   }
 }
-function fitFXAbovePanel(ctx,r,size,space){
+function fitFXAbovePanel(ctx,r,size,space,lightMax){
   let minX=0,maxX=0,top=0,bottom=0;
 
   for(let i=0;i<emojiXY.length;i+=2){
@@ -3713,14 +3884,14 @@ function fitFXAbovePanel(ctx,r,size,space){
   const style=fxStyle();
   const absX=Math.max(-minX,maxX);
   const absY=Math.max(-top,bottom);
-  const glow=size*2.35*style.glow;
+  const glow=size*2.35*style.glow*lightMax;
   const chroma=fxChromaticEnvelope();
   const split=chroma*(.08+.07*fxChromaStrength)*style.chroma;
-  const chromaDot=chroma>.001?Math.max(.85,size*.95*style.core):0;
+  const chromaDot=chroma>.001?Math.max(.85,size*.95*style.core)*lightMax:0;
   const cloudDot=Math.max(.75,r*.008)*style.core*1.32;
   const ticks=emojiFX.ticks?r*.38+Math.max(2,r*.028)*style.cloud*1.275+cloudDot:0;
   const flow=emojiFX.flow
-    ?fxFlowPadding(r,style)
+    ?fxFlowPadding(r,style,lightMax)
     :0;
   const arcs=emojiFX.arcs?r*.048+3.8*style.arc*.5:0;
   const padding=Math.max(glow,ticks,flow,arcs);
@@ -3747,6 +3918,8 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   if(!playing){
     emojiFrom=emojiTo;
     emojiVolumeFrom=emojiVolumeTo;
+    spatialMotionFrom=spatialMotionTo;
+    spatialLightFrom=spatialLightTo;
 
     emojiFromBounds=emojiToBounds;
     emojiTiltFrom=emojiTiltTo;
@@ -3865,6 +4038,25 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
 
   const vf=emojiVolumeFrom||emojiFrom;
   const vt=emojiVolumeTo||emojiTo;
+  const motionGain=playing?(.035*b+.075*hit):0;
+  const wingAngle=motionGain*3.2*Math.sin(phaseTime*12);
+  const lateralWave=Math.sin(phaseTime*10);
+  const hasMotion=motionGain>0&&(spatialMotionFrom!==spatialMotionZero||spatialMotionTo!==spatialMotionZero);
+  const hasLight=depthMix>0&&(spatialLightFrom!==spatialLightNeutral||spatialLightTo!==spatialLightNeutral);
+  let spatialLightMax=1;
+  const needsFit=(!Number.isFinite(metrics.fxPanelBottom)&&
+    (
+      emojiFX.pulse||
+      emojiFX.max||
+      emojiFX.rift||
+      emojiFX.flow||
+      emojiFX.ticks||
+      emojiFX.arcs
+    )&&
+    Number.isFinite(metrics.fxFitX)&&
+    Number.isFinite(metrics.fxFitY)
+  );
+  let maxX=0,maxY=0;
   for(var i=0;i<emojiN;i++){
     var p=i*EMOJI_STRIDE;
 
@@ -3888,25 +4080,25 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
       emojiTo[p+3],f
     );
 
-    var x=lerp(
+    var x=depthMix===0?flatX:lerp(
       flatX,
       lerp(vf[p],vt[p],f),
       depthMix
     );
 
-    var y=lerp(
+    var y=depthMix===0?flatY:lerp(
       flatY,
       lerp(vf[p+1],vt[p+1],f),
       depthMix
     );
 
-    var nx=lerp(
+    var nx=depthMix===0?flatNX:lerp(
       flatNX,
       lerp(vf[p+2],vt[p+2],f),
       depthMix
     );
 
-    var ny=lerp(
+    var ny=depthMix===0?flatNY:lerp(
       flatNY,
       lerp(vf[p+3],vt[p+3],f),
       depthMix
@@ -3921,6 +4113,22 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
     var spread=coreWidth+(dustWidth-coreWidth)*edge;
     if(spectralScale>0){
       spread+=spectralScale*emojiBandAt((y-minY)*yScale-1)*(.025+.225*edge);
+    }
+    let motionZ=0;
+    if(hasMotion){
+      const m=i*3;
+      const vertical=lerp(spatialMotionFrom[m],spatialMotionTo[m],f);
+      const lateral=lerp(spatialMotionFrom[m+1],spatialMotionTo[m+1],f);
+      const wing=lerp(spatialMotionFrom[m+2],spatialMotionTo[m+2],f);
+      x+=lateral*motionGain*lateralWave;
+      y+=vertical*motionGain;
+      if(wing){
+        const z=lerp(lerp(emojiFrom[p+5],emojiTo[p+5],f),lerp(vf[p+5],vt[p+5],f),depthMix);
+        const angle=wingAngle*wing;
+        const c=Math.cos(angle),sn=Math.sin(angle),oldX=x;
+        x=oldX*c-z*sn;
+        motionZ=oldX*sn+z*(c-1);
+      }
     }
     var px=x*r+nx*spread;
     var py=y*r+ny*spread;
@@ -3965,7 +4173,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
         flatZ,
         volumeZ,
         depthMix
-      )*r;
+      )*r+motionZ*r;
 
       // Rotate around Y, then around X.
       const x1=px*cb-pz*sb;
@@ -3989,40 +4197,25 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
       emojiRearShade[i]=
         rear*volumeMix;
     }
+    const light=hasLight?lerp(1,lerp(spatialLightFrom[i],spatialLightTo[i],f),depthMix):1;
+    // Preserve front-facing detail contrast without amplifying the rear shell.
+    const detail=Math.max(0,light-1);
+    spatialLightFrame[i]=light+detail*(1-emojiRearShade[i])*.20*hit;
+    spatialLightMax=Math.max(spatialLightMax,spatialLightFrame[i]);
     emojiXY[i*2]=px;
     emojiXY[i*2+1]=py;
+    if(needsFit){
+      maxX=Math.max(maxX,Math.abs(emojiXY[i*2]));
+      maxY=Math.max(maxY,Math.abs(emojiXY[i*2+1]));
+    }
 
     emojiBins[k*emojiN+emojiCounts[k]++]=i;
   }
 
-  if(!Number.isFinite(metrics.fxPanelBottom)&&
-    (
-      emojiFX.pulse||
-      emojiFX.max||
-      emojiFX.rift||
-      emojiFX.flow||
-      emojiFX.ticks||
-      emojiFX.arcs
-    )&&
-    Number.isFinite(metrics.fxFitX)&&
-    Number.isFinite(metrics.fxFitY)
-  ){
-    let maxX=0;
-    let maxY=0;
-
-    for(let i=0;i<emojiN;i++){
-      maxX=Math.max(
-        maxX,Math.abs(emojiXY[i*2])
-      );
-
-      maxY=Math.max(
-        maxY,Math.abs(emojiXY[i*2+1])
-      );
-    }
-
+  if(needsFit){
     // Reserve room for particle glow and attached FX.
     const glowMargin=
-      size*2.35*style.glow+4;
+      size*2.35*style.glow*spatialLightMax+4;
 
     const chroma=fxChromaticEnvelope();
 
@@ -4033,7 +4226,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
     const chromaMargin=
       Math.hypot(maxX,maxY)*
       chromaSplit+
-      Math.max(.85,size*.95*style.core);
+      Math.max(.85,size*.95*style.core)*spatialLightMax;
 
     const tickMargin=emojiFX.ticks
       ?r*.38+
@@ -4042,7 +4235,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
       :0;
 
     const flowMargin=emojiFX.flow
-      ?fxFlowPadding(r,style)
+      ?fxFlowPadding(r,style,spatialLightMax)
       :0;
     const arcMargin=emojiFX.arcs
       ?r*.06+3.8*style.arc
@@ -4086,7 +4279,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
       ctx,r,size,{
         bottom:metrics.fxPanelBottom,
         halfWidth:metrics.fxFitX
-      }
+      },spatialLightMax
     );
 
     if(!sparkPanelFit){
@@ -4134,20 +4327,16 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   if(emojiFX.flow)return;
 
   for(var layer=0;layer<3;layer++){
+    var opacity=layer===0
+      ?(emojiFX.max?.27+.12*hit:.21+.10*hit)
+      :layer===1?.88+.12*hit:.96+.04*hit;
+    if(emojiFX.max)opacity=fxAlpha(opacity);
     for(var k=0;k<emojiColorBins;k++){
-      var opacity=layer===0
-        ?(emojiFX.max
-          ?.27+.12*hit
-          :.21+.10*hit)
-        :layer===1
-          ?.88+.12*hit
-          :.96+.04*hit;
-
+      if(!emojiCounts[k])continue;
       var rgb=emojiFX.rbw
-        ?fxRainbow[k%FX_COLORS]
-        :emojiFlowColors[k];
-
-      ctx.fillStyle='rgba('+(layer===2?particleCoreRGB(rgb):rgb)+','+(emojiFX.max?fxAlpha(opacity):opacity)+')';
+        ?(layer===2?fxRainbowCore:fxRainbow)[k%FX_COLORS]
+        :(layer===2?emojiFlowCoreColors:emojiFlowColors)[k];
+      ctx.fillStyle='rgba('+rgb+','+opacity+')';
       ctx.beginPath();
       for(var j=0;j<emojiCounts[k];j++){
         var i=emojiBins[k*emojiN+j];
@@ -4215,6 +4404,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
 
           dot*=1-soften*rear;
         }
+        dot*=spatialLightFrame[i];
         ctx.moveTo(x+dot,y);
         ctx.arc(x,y,dot,0,emojiTau);
       }
@@ -4360,17 +4550,17 @@ emojiAutoToggle.addEventListener('click',function(){
   setting();
 });
 
-// IDs refer to the unified 0..35 catalog.
+// Frequency groups cover the full 0..79 catalog.
 // Each group contains both emoji and geometry.
 const emojiAutoPools=[
   // Bass-dominant.
-  [2,3,5,6,9,10,11,12,23,26,28,32],
+  [2,3,5,6,9,10,11,12,23,26,28,32,38,39,40,42,43,48,53,58,63,66,70,72,75,79],
 
   // Mid-dominant.
-  [0,1,3,7,8,15,16,17,19,20,24,33],
+  [0,1,3,7,8,15,16,17,19,20,24,33,37,41,44,45,46,47,49,50,51,54,55,59,60,61,62,64,67,68,71,76],
 
   // High-dominant.
-  [0,2,4,5,13,14,18,21,22,25,27,29,30,31,34,35]
+  [0,2,4,5,13,14,18,21,22,25,27,29,30,31,34,35,36,52,56,57,65,69,73,74,77,78]
 ];
 
 function pickEmojiAuto(bd){
@@ -4382,11 +4572,8 @@ function pickEmojiAuto(bd){
     ?0
     :mid>=high?1:2;
 
-  const eligible=id=>id!==emojiChoice&&autoIds.includes(id)&&!autoExcludedFigures.has(id);
-  const preferred=emojiAutoPools[poolIndex].filter(eligible);
-  const unclassified=autoIds.filter(id=>!emojiAutoPools.some(pool=>pool.includes(id))&&eligible(id));
-  const pool=preferred.concat(unclassified);
-  if(!pool.length)pool.push(...autoIds.filter(eligible));
+  const eligible=id=>id!==emojiChoice&&!autoExcludedFigures.has(id);
+  const pool=autoIds.filter(eligible);
 
   // Prefer alternating between the two catalog groups.
   const preferEmoji=isGeometry(emojiChoice);
@@ -4397,11 +4584,10 @@ function pickEmojiAuto(bd){
   for(let i=0;i<pool.length;i++){
     const id=pool[i];
 
-    if(id===emojiChoice)continue;
-
     const recent=emojiAutoHistory.indexOf(id);
 
     let score=Math.random();
+    if(emojiAutoPools[poolIndex].includes(id))score+=.35;
 
     if((!isGeometry(id))===preferEmoji)
       score+=.65;
@@ -4497,7 +4683,7 @@ function setFXActive(key,active){
   if(key==='3d'){
     if(emoji3D===active)return;
     emoji3D=active;
-    if(!playing||transportDirect)emojiDepthMix=active?1:0;
+    if(!playing||transportDirect)updateEmojiDepthMix(0,false);
   }else{
     if(emojiFX[key]===active)return;
     emojiFX[key]=active;
@@ -4505,6 +4691,7 @@ function setFXActive(key,active){
 
       if(key==='arcs'){
         fxArcBorn.fill(-Infinity);
+        fxArcCursor=0;
         fxArcPending=0;
         fxArcLast=-Infinity;
         fxArcFloor=0;
@@ -4518,7 +4705,6 @@ function setFXActive(key,active){
         fxTickPrev.fill(0);
       }
 
-
       if(key==='pulse'){
         fxPulse=0;
         fxChromaAt=-Infinity;
@@ -4526,7 +4712,7 @@ function setFXActive(key,active){
       }
       if(key==='rift'){
         fxRift=0;
-        fxRiftTargetAngle=fxRiftAngle;
+        fxRiftAngle=fxRiftTargetAngle=0;
       }
   }
 }
