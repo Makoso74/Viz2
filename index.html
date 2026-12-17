@@ -865,7 +865,24 @@ var pr=document.getElementById('pr'),ct=document.getElementById('ct'),du=documen
 var botUI=document.getElementById('bot');
 const vizDock=botUI.querySelector('.vizDock');
 var ac,an,src,output,audio,playing=false,mediaState='empty',starting=false,anim=null,epoch=0,wake=null,lastFrame=0,lastBeat=-Infinity,fluxAvg=0,prevSpec=null;
-var backdropEnvelope=0, backdropSpectrum;
+var backdropEnvelope=0, backdropSpectrum, audioWave;
+var audioQuiet=true, audioQuietAt=null;
+const AUDIO_QUIET_RMS=Math.pow(10,-65/20), AUDIO_WAKE_RMS=Math.pow(10,-60/20);
+function admitAudioRms(rms,clock){
+  if(!Number.isFinite(rms))rms=0;
+  if(rms>=AUDIO_WAKE_RMS){audioQuiet=false;audioQuietAt=null;}
+  else if(rms<AUDIO_QUIET_RMS){
+    if(audioQuietAt===null)audioQuietAt=clock;
+    if(clock-audioQuietAt>=60)audioQuiet=true;
+  }else audioQuietAt=null;
+  // Never admit attacks below the lower threshold, even during the hold.
+  return !audioQuiet&&rms>=AUDIO_QUIET_RMS;
+}
+function readAudioAdmission(clock){
+  an.getFloatTimeDomainData(audioWave);
+  let sum=0;for(let i=0;i<audioWave.length;i++)sum+=audioWave[i]*audioWave[i];
+  return admitAudioRms(Math.sqrt(sum/audioWave.length),clock);
+}
 var backdropArmed=true, backdropReleaseAt=null, backdropPulseAt=null, backdropPulsePeak=0;
 function resetBackdrop(){
   backdropEnvelope=0;backdropArmed=true;backdropReleaseAt=null;
@@ -879,7 +896,7 @@ function readBackdropSpectrum(){
     freqBuf[i]=Number.isNaN(v)?0:Math.floor(Math.max(0,Math.min(1,(v-lo)/span))*255);
   }
 }
-function updateBackdrop(clock){
+function updateBackdrop(clock,admit){
   var hz=ac.sampleRate/an.fftSize, peak=-Infinity, index=0, outside=-Infinity;
   var spec=backdropSpectrum;
   for(var i=1;i<spec.length-1 && i*hz<=180;i++){
@@ -901,6 +918,7 @@ function updateBackdrop(clock){
     }
     if(f>=30 && f<=80 && peak>=outside+3)target=Math.max(0,Math.min(1,(peak+65)/35));
   }
+  if(!admit)target=0;
   var now=clock;
 
   if(document.hidden){
@@ -922,7 +940,7 @@ function updateBackdrop(clock){
     }
   }
 
-  if(backdropArmed&&target>=.28){
+  if(admit&&backdropArmed&&target>=.28){
     backdropArmed=false;
     backdropReleaseAt=null;
     backdropPulseAt=now;
@@ -983,12 +1001,12 @@ function halt(preserveIntent=false){
 }
 var lowPrev=null,lowRise=0,lowFloor=0,lastImpact=-Infinity,impactDuration=150;
 var armed=true,lowPeak=0,lowValley=0;
-function detectImpact(clock,ms){
+function detectImpact(clock,ms,admit){
 var hz=ac.sampleRate/an.fftSize,sum=0,n=0;for(var i=Math.ceil(40/hz);i<=Math.floor(150/hz)&&i<freqBuf.length;i++){sum+=Math.pow(10,(an.minDecibels+(an.maxDecibels-an.minDecibels)*freqBuf[i]/255)/10);n++}
-var low=Math.sqrt(sum/Math.max(1,n));if(lowPrev===null||ms>250){lowPrev=lowFloor=lowValley=low;lowRise=0;return}
+var low=admit?Math.sqrt(sum/Math.max(1,n)):0;if(lowPrev===null||ms>250){lowPrev=lowFloor=lowValley=low;lowRise=0;return}
 var rise=Math.max(0,low-lowPrev),relative=rise/Math.max(lowFloor,.0003),threshold=Math.max(.12,lowRise*2.5);
 if(!armed){lowPeak=Math.max(lowPeak,low);if(low<lowPeak*.62&&clock-lastImpact>=100){armed=true;lowValley=low}}else lowValley=Math.min(lowValley,low);
-if(armed&&low>.001&&relative>threshold&&low>lowValley*1.25&&clock-lastImpact>=140){armed=false;lowPeak=low;var impactStrength=Math.max(0,Math.min(1,(relative-threshold)/.85));impactDuration=140+40*impactStrength;lastImpact=clock}
+if(admit&&armed&&low>.001&&relative>threshold&&low>lowValley*1.25&&clock-lastImpact>=140){armed=false;lowPeak=low;var impactStrength=Math.max(0,Math.min(1,(relative-threshold)/.85));impactDuration=140+40*impactStrength;lastImpact=clock}
 lowRise=lerp(lowRise,relative,1-Math.exp(-ms/450));lowFloor=lerp(lowFloor,low,1-Math.exp(-ms/350));lowPrev=low;
 }
 function impactEnvelope(clock){return Math.pow(Math.max(0,1-(clock-lastImpact)/impactDuration),2)}
@@ -1021,6 +1039,7 @@ function emojiBandAt(y){
   return emojiBandLevels[i]+(emojiBandLevels[Math.min(i+1,emojiBandLevels.length-1)]-emojiBandLevels[i])*f;
 }
 function resetBeat(){
+  audioQuiet=true;audioQuietAt=null;
   emojiBandLevels.fill(0);
   lastBeat=-Infinity;
   fluxAvg=0;
@@ -1409,7 +1428,7 @@ function fxColor(u,a){
   return 'rgba('+fxColorRGB(u)+','+fxAlpha(a)+')';
 }
 
-function updateEmojiFX(bd,beat,impactStamp,impact){
+function updateEmojiFX(bd,beat,impactStamp,impact,admit){
   initEmojiFX();
 
   if(!playing||transportDirect||!audio){
@@ -1475,7 +1494,7 @@ if(freshImpact){
   fxImpactStamp=impactStamp;
 }
 
-if(freshImpact||beat){
+if(admit&&(freshImpact||beat)){
   fxKick=Math.max(
     fxKick,
     .65+.35*fxBass
@@ -1484,7 +1503,7 @@ if(freshImpact||beat){
 
 fxKick*=Math.exp(-seconds/.18);
 
-if(emojiFX.sparks&&(freshImpact||beat)){
+if(admit&&emojiFX.sparks&&(freshImpact||beat)){
   queueFXSparks(
     Math.max(
       Number.isFinite(impact)?impact:0,
@@ -1495,7 +1514,7 @@ if(emojiFX.sparks&&(freshImpact||beat)){
 }
 
 if(emojiFX.pulse){
-  const kick=freshImpact||beat;
+  const kick=admit&&(freshImpact||beat);
 
   const strength=fxUnit(
     Math.max(
@@ -1587,7 +1606,7 @@ if(emojiFX.pulse){
     }
 
     if(
-      fxArcArmed&&
+      admit&&fxArcArmed&&
       high>.075&&
       rise>threshold&&
       time-fxArcLast>=.085
@@ -4569,7 +4588,7 @@ try{
   if(!ac||ac.state==='closed'){var AudioCtx=window.AudioContext||window.webkitAudioContext;if(!AudioCtx)throw Error('Web Audio unavailable');ac=new AudioCtx()}
   an=ac.createAnalyser();an.fftSize=2048;an.smoothingTimeConstant=0.25;
   watchTransport(ac);
-  freqBuf=new Uint8Array(an.frequencyBinCount);backdropSpectrum=new Float32Array(an.frequencyBinCount);
+  freqBuf=new Uint8Array(an.frequencyBinCount);backdropSpectrum=new Float32Array(an.frequencyBinCount);audioWave=new Float32Array(an.fftSize);
   src=ac.createMediaElementSource(audio);src.connect(an);output=ac.createGain();output.gain.value=0;an.connect(output);output.connect(ac.destination);
 }catch(e){
   detachTransportGraph();
@@ -5201,10 +5220,12 @@ function loop(){
   anim=requestAnimationFrame(loop);
   adaptQuality(elapsed);
   if(!an||!freqBuf)return;
+  const admit=readAudioAdmission(clock);
   readBackdropSpectrum();
+  if(!admit)freqBuf.fill(0);
   updateEmojiBands(freqBuf,ac.sampleRate/an.fftSize,Math.max(0,Math.min(250,elapsed)));
-  updateBackdrop(clock);
-  detectImpact(clock,elapsed);
+  updateBackdrop(clock,admit);
+  detectImpact(clock,elapsed,admit);
   const bd=bands(freqBuf);
   if(!prevSpec)prevSpec=new Uint8Array(freqBuf);
   let flux=0;
@@ -5214,7 +5235,7 @@ function loop(){
   }
   flux/=159;
   const beat=
-    flux>Math.max(1.5,fluxAvg*2.2)&&
+    admit&&flux>Math.max(1.5,fluxAvg*2.2)&&
     bd.bass>.15&&
     clock-lastBeat>220;
   
@@ -5229,7 +5250,7 @@ function loop(){
     bd,
     beat,
     lastImpact,
-    impactEnvelope(clock)
+    impactEnvelope(clock),admit
   );
   drawScene({
     ctx,w:c.clientWidth,h:c.clientHeight,time:audio.currentTime,bass:bassSm,energy:energySm,
