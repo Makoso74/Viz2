@@ -112,6 +112,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   white-space:nowrap;
   font-variant-numeric:tabular-nums;
 }
+.visualRange [hidden]{display:none!important;}
 .visualRange input:focus-visible{
   outline:2px solid #fff;
   outline-offset:2px;
@@ -571,7 +572,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   <select id="neonRangeMode" aria-label="Параметр Неон 2D" hidden style="grid-column:1;min-height:24px;padding:1px 4px">
     <option value="neon2d">Кол-во</option><option value="neonSize">Размер</option>
   </select>
-  <select id="neonColor" aria-label="Цвет Неон 2D" hidden style="grid-column:2/-1;min-height:24px;padding:1px 4px"></select>
+  <input id="neonColor" type="color" aria-label="Цвет Неон 2D" title="Цвет Неон 2D" hidden style="grid-column:3;justify-self:end;width:30px;height:26px;padding:1px;border:1px solid #777;border-radius:5px;background:transparent">
 </div>
 </div>
 </div>
@@ -1082,7 +1083,7 @@ function resetVisual(){
 var emojiContourThickness=100,
     dotAmplitude=100,
     haloFlashStrength=100,
-    backdropBrightness=25,neonCount=0,neonSize=100,neonColor="pink";
+    backdropBrightness=25,neonCount=0,neonSize=100,neonColor="#ff0044";
 var emojiAuto=false;
 var emojiAutoAudio=null;
 var emojiAutoLastTime=null;
@@ -1201,8 +1202,8 @@ var emojiCounts=new Uint16Array(emojiColorBins);
 var emojiDepth=new Float32Array(emojiN);
 var emojiScatter=new Float32Array(emojiN*2);
 var emojiShapes=[];
-const neonEmojiCurves=[],neonPixels=new Map(),neonCopies=[];
-const NEON_PIXEL_CACHE_LIMIT=80;
+const neonEmojiCurves=[],neonContours=[],neonCopies=[];
+let neonSprite=null;
 let neonClock=null;
 var emojiVolumeShapes=[];
 var emojiVolumeFrom=null;
@@ -3327,26 +3328,13 @@ function emojiShape(kind) {
   }
   return emojiShapes[kind]=out;
 }
-// Cache one deduplicated pixel contour per shape and grid resolution.
-function neonPixelPath(kind,grid){
-  const key=kind*64+grid;
-  if(neonPixels.has(key)){
-    const cached=neonPixels.get(key);
-    neonPixels.delete(key);
-    neonPixels.set(key,cached);
-    return cached;
-  }
-  const flat=emojiShape(kind),cells=new Set();
-  let px,py;
-  const mark=(x,y)=>cells.add((x+64)*128+y+64);
-  const path={moveTo(x,y){px=Math.round(x*grid/2);py=Math.round(y*grid/2);mark(px,py);},
-    lineTo(x,y){
-      const tx=Math.round(x*grid/2),ty=Math.round(y*grid/2);
-      const dx=Math.abs(tx-px),dy=-Math.abs(ty-py),sx=px<tx?1:-1,sy=py<ty?1:-1;
-      let err=dx+dy;
-      for(;;){mark(px,py);if(px===tx&&py===ty)break;
-        const e=2*err;if(e>=dy){err+=dy;px+=sx;}if(e<=dx){err+=dx;py+=sy;}}
-    }};
+// Reuse the original normalized curves; cache vector paths, not pixel grids.
+function neonVectorPath(kind){
+  if(neonContours[kind])return neonContours[kind];
+  const flat=emojiShape(kind),vector=new Path2D();
+  let extent=0;
+  const path={moveTo(x,y){extent=Math.max(extent,Math.abs(x),Math.abs(y));vector.moveTo(x,y);},
+    lineTo(x,y){extent=Math.max(extent,Math.abs(x),Math.abs(y));vector.lineTo(x,y);}};
   if(!isGeometry(kind)){
     for(const curve of neonEmojiCurves[kind]){
       for(let j=0;j<=96;j++){
@@ -3371,16 +3359,23 @@ function neonPixelPath(kind,grid){
       }
     }
   }
-  const pixels=new Path2D();
-  let extent=0;
-  for(const cell of cells){
-    const x=Math.floor(cell/128)-64,y=cell%128-64;
-    pixels.rect(x-.5,y-.5,2,2);extent=Math.max(extent,Math.abs(x-.5),Math.abs(y-.5),Math.abs(x+1.5),Math.abs(y+1.5));
+  return neonContours[kind]={path:vector,extent};
+}
+// One current-color sprite; scaling it preserves trajectories and avoids per-frame blur.
+function getNeonSprite(kind,color){
+  if(neonSprite?.kind===kind&&neonSprite.color===color)return neonSprite;
+  const {path,extent}=neonVectorPath(kind),padding=.48,span=2*(extent+padding);
+  const canvas=document.createElement('canvas');canvas.width=canvas.height=512;
+  const c=canvas.getContext('2d'),scale=512/span;
+  c.translate(256,256);c.scale(scale,scale);
+  c.lineJoin=c.lineCap='round';c.strokeStyle=color;
+  // Colored halo and continuous core, with no white overlay or interior fill.
+  for(const [width,alpha] of [[.58,.025],[.44,.045],[.32,.08],[.23,.13],[.16,.25]]){
+    c.lineWidth=width;c.globalAlpha=alpha;c.stroke(path);
   }
-  pixels.extent=extent;
-  neonPixels.set(key,pixels);
-  if(neonPixels.size>NEON_PIXEL_CACHE_LIMIT)neonPixels.delete(neonPixels.keys().next().value);
-  return pixels;
+  c.globalAlpha=.85;c.lineWidth=.13;c.shadowColor=color;c.shadowBlur=scale*.085;c.stroke(path);
+  c.shadowBlur=0;c.globalAlpha=1;c.lineWidth=.115;c.stroke(path);
+  return neonSprite={kind,color,canvas,span,extent:extent+.065};
 }
 function setNeonCount(value){
   neonCount=value;
@@ -3403,12 +3398,10 @@ function drawNeonCopies(ctx,w,h,clock){
       turn:0,targetTurn:0,
       targetSpeed:speed,change:0});
   }
-  const d=ctx.getTransform().a;
-  const rgb=emojiPresets.find(p=>p[0]===neonColor)[2].join(",");
-  const color=a=>`rgba(${rgb},${a})`;
+  const sprite=getNeonSprite(emojiChoice,neonColor);
   ctx.save();
   try{
-    ctx.globalCompositeOperation='lighter';
+    ctx.globalCompositeOperation='source-over';
     for(const p of neonCopies){
       p.r+=(base*p.size-p.r)*(1-Math.exp(-dt*5));
       p.r=Math.min(p.r,short*.18);
@@ -3424,26 +3417,13 @@ function drawNeonCopies(ctx,w,h,clock){
       const speed=Math.hypot(p.vx,p.vy)+(p.targetSpeed-Math.hypot(p.vx,p.vy))*smooth;
       p.vx=Math.cos(angle)*speed;p.vy=Math.sin(angle)*speed;
       p.x+=p.vx*short*dt;p.y+=p.vy*short*dt;
-      const diameter=2*p.r*d,grid=Math.max(12,Math.min(24,Math.round(diameter/2)));
-      const cell=Math.max(1,Math.round(diameter/grid));
-      const resolution=Math.max(8,Math.min(32,Math.round(diameter/cell)));
-      const path=neonPixelPath(emojiChoice,resolution);
-      const margin=Math.min(short/2,Math.max(p.r*1.15+3,path.extent*cell/d+3));
+      const margin=Math.min(short/2,p.r*sprite.extent+3);
       if(p.x<margin){p.x=margin;p.vx=Math.abs(p.vx);}
       if(p.x>w-margin){p.x=w-margin;p.vx=-Math.abs(p.vx);}
       if(p.y<margin){p.y=margin;p.vy=Math.abs(p.vy);}
       if(p.y>h-margin){p.y=h-margin;p.vy=-Math.abs(p.vy);}
-      const glow=(.85+.15*(p.size-.75)/.5)*Math.pow(5/Math.max(5,neonCount),.22);
-      ctx.save();
-      // Integer device-pixel cells and origin keep the luminous core crisp.
-      ctx.translate((Math.round(p.x*d-cell*.5)+cell*.5)/d,(Math.round(p.y*d-cell*.5)+cell*.5)/d);
-      ctx.scale(cell/d,cell/d);
-      ctx.shadowColor=color(glow*.85);ctx.shadowBlur=Math.max(3,cell*3.2);
-      ctx.fillStyle=color(glow*.65);ctx.fill(path);
-      ctx.shadowBlur=0;
-      ctx.fillStyle=color(1);ctx.fill(path);
-      ctx.fillStyle='rgba(255,255,255,.16)';ctx.fill(path);
-      ctx.restore();
+      const side=p.r*sprite.span;
+      ctx.drawImage(sprite.canvas,p.x-side/2,p.y-side/2,side,side);
     }
   }finally{ctx.restore();}
 }
@@ -5639,7 +5619,8 @@ try{
     backdropBrightness=normalizeVisualRange(saved.backdropBrightness,0,100,25);
     neonCount=normalizeVisualRange(saved.neonCount,0,30,0,1);
     neonSize=normalizeVisualRange(saved.neonSize,50,200,100,1);
-    if(emojiPresets.some(p=>p[0]===saved.neonColor))neonColor=saved.neonColor;
+    if(typeof saved.neonColor==='string'&&/^#[0-9a-f]{6}$/i.test(saved.neonColor))neonColor=saved.neonColor;
+    else {const old=emojiPresets.find(p=>p[0]===saved.neonColor);if(old)neonColor='#'+old[2].map(v=>v.toString(16).padStart(2,'0')).join('');}
     emoji3D=saved.emoji3D===true;
     emojiAuto=saved.emojiAuto===true;
     autoExcludedFigures=normalizeAutoExcluded(saved.autoExcludedFigures);
@@ -5660,20 +5641,12 @@ function bindCombinedVisualRange(){
   const output=document.getElementById('visualRangeValue');
   const neonMode=document.getElementById('neonRangeMode');
   const colorSelect=document.getElementById('neonColor');
-  for(const [id,label,rgb] of emojiPresets){
-    const option=new Option(label,id);
-    option.style.color='rgb('+rgb.join(',')+')';
-    colorSelect.add(option);
-  }
-  function syncNeonColor(){
-    colorSelect.value=neonColor;
-    colorSelect.style.color='rgb('+emojiPresets.find(p=>p[0]===neonColor)[2].join(',')+')';
-  }
-  syncNeonColor();
-  colorSelect.addEventListener('change',()=>{
-    neonColor=colorSelect.value;syncNeonColor();setting();
+  colorSelect.value=neonColor;
+  colorSelect.addEventListener('input',()=>{
+    neonColor=colorSelect.value;
     if(!playing||transportDirect)idle();
   });
+  colorSelect.addEventListener('change',()=>{neonColor=colorSelect.value;setting();if(!playing||transportDirect)idle();});
   const rangeId=()=>mode.value==='neon2d'?neonMode.value:mode.value;
 
   const ranges={
