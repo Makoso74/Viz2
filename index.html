@@ -3437,7 +3437,29 @@ function drawNeonCopies(ctx,w,h,clock){
 }
 // Spatial components share the existing particle budget and morph buffers.
 // Body primitives: ellipsoid or rounded radial surface; details: swept tubes.
-const spatialFaceRelief={40:{1:[.25,-.15],2:[.045,-.69],3:[.045,-.69],4:[.035,-.65],5:[.035,-.43],6:[.035,-.43],7:[.035,-.43],8:[.065,.28],9:[.065,.28]},42:{1:[.25,-.15],2:[.045,-.69],3:[.045,-.69],4:[.035,-.65],5:[.035,-.43],6:[.035,-.43],7:[.035,-.43]},64:{1:[.045,-.67],2:[.045,-.67],3:[.035,-.48]},66:{3:[.045,-.47],4:[.045,-.47],5:[.035,-.47]},44:{5:[.24,-.48],6:[.10,-.72],7:[.04,-.69]},45:{5:[.10,-.63]},48:{5:[.19,-.49],6:[.04,-.69],7:[.04,-.69]},49:{5:[.20,-.45],6:[.04,-.66],7:[.04,-.62],8:[.04,-.62]}};
+const skullFaceRelief={1:[.25,-.15],2:[.045,0],3:[.045,0],4:[.035,0],5:[.035,0],6:[.035,0],7:[.035,0]};
+const spatialFaceRelief={40:{...skullFaceRelief,8:[.065,.28],9:[.065,.28]},42:skullFaceRelief,44:{5:[.24,-.48],6:[.10,0],7:[.04,0]},45:{5:[.10,-.63]},48:{5:[.19,-.49],6:[.04,0],7:[.04,0]},49:{5:[.20,-.45],6:[.04,0],7:[.04,0],8:[.04,0]},64:{1:[.045,0],2:[.045,0],3:[.035,0]},66:{3:[.045,0],4:[.045,0],5:[.035,0]}};
+const skullFaceParents={2:[0],3:[0],4:[0,1],5:[1],6:[1],7:[1]};
+const spatialFaceParents={40:skullFaceParents,42:skullFaceParents,44:{6:[5],7:[5]},48:{6:[5],7:[5]},49:{6:[5],7:[5],8:[5]},64:{1:[0],2:[0],3:[0]},66:{3:[0],4:[0],5:[0]}};
+// Front surface of the same primitive used to generate the parent particles.
+function spatialFront(part,x,y,rounded){
+  const dx=x-part.cx,dy=y-part.cy;
+  let q;
+  if(rounded)q=Math.pow(Math.abs(dx/part.rx),6)+Math.pow(Math.abs(dy/part.ry),6);
+  else if(part.ring)q=(dx/part.rx)**2+(dy/part.ry)**2;
+  else{
+    const d=part.path;let edge=Infinity;
+    for(let i=1;i<d.length-2;i+=2){
+      const ax=d[i]-part.cx,ay=d[i+1]-part.cy,ex=d[i+2]-d[i],ey=d[i+3]-d[i+1];
+      const det=dx*ey-dy*ex;
+      if(Math.abs(det)<1e-10)continue;
+      const t=(ax*ey-ay*ex)/det,u=(ax*dy-ay*dx)/det;
+      if(t>=0&&u>=0&&u<=1)edge=Math.min(edge,t);
+    }
+    q=dx===0&&dy===0?0:1/(edge*edge);
+  }
+  return (part.relief?.[1]||0)-part.rz*Math.pow(Math.max(0,1-q),rounded?1/6:.5);
+}
 const spatialBodyParts={
   36:[0],37:[0,1],38:[0,2,3],39:[0,1,2],40:[0,1],41:[0],42:[0,1],43:[0],
   44:[0,1,2,5,6],45:[0,1,2,5],46:[0,1,2],47:[0,1,2],48:[0,1,2,5],49:[0,1,2,5],50:[0,1,2],
@@ -3513,7 +3535,7 @@ function buildSpatialEmoji(kind,out){
     const solid=body&&(ring||closed||cap);
     const relief=spatialFaceRelief[kind]?.[j];
     const rz=relief?relief[0]:kind===66&&j===0?.43:solid?Math.max(.09,Math.min(rx,ry)*(j===0?.90:.65)):.05;
-    return {curve,ring,solid,body,cap,cx,cy,rx,ry,rz,relief,weight:curve.weight};
+    return {curve,ring,solid,body,cap,cx,cy,rx,ry,rz,relief,path:d,weight:curve.weight};
   });
   const total=parts.reduce((sum,p)=>sum+p.weight,0),golden=Math.PI*(3-Math.sqrt(5));
   let first=0,cumulative=0;
@@ -3521,7 +3543,7 @@ function buildSpatialEmoji(kind,out){
     const part=parts[j];cumulative+=part.weight;
     const end=j===parts.length-1?emojiN:Math.ceil(emojiN*cumulative/total-.5);
     const count=end-first;
-    const motionPart=spatialMotionPart(kind,j);
+    const motionPart=spatialMotionPart(kind,j),parents=spatialFaceParents[kind]?.[j];
     for(let i=first;i<end;i++){
       const k=i-first,p=i*EMOJI_STRIDE,t=(k+.5)/count;
       const u=emojiHash(i+31001),v=emojiHash(i+32003);
@@ -3562,7 +3584,7 @@ function buildSpatialEmoji(kind,out){
         const a=k*golden,r=(part.body?.085:.035)*Math.sqrt(v);
         x=xy[0]-dy/len*r*Math.cos(a);y=xy[1]+dx/len*r*Math.cos(a);
         z=r*Math.sin(a);
-        if(face&&!part.body){
+        if(face&&!part.body&&!parents){
           const b=parts[0],nx=(x-b.cx)/Math.max(.1,b.rx),ny=(y-b.cy)/Math.max(.1,b.ry);
           z-=b.rz*Math.sqrt(Math.max(.04,1-nx*nx-ny*ny))+.045;
         }
@@ -3590,6 +3612,10 @@ function buildSpatialEmoji(kind,out){
       if(part.relief){
         if(part.solid)z+=part.relief[1];
         else z=part.relief[1]+z*part.relief[0]/(part.body?.085:.035);
+      }
+      if(parents){
+        const front=Math.min(...parents.map(index=>spatialFront(parts[index],x,y,kind===66&&index===0)));
+        z+=front; // Cross-section straddles the surface instead of floating in front.
       }
       if(motionPart){
         const m=i*3, taper=kind===70?t:kind===53||kind===38?Math.sin(t*Math.PI):1;
