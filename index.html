@@ -2012,9 +2012,10 @@ function fxFlowPadding(r,style,lightMax){
 
 // Shared palette-colored accent around dense projected points only.
 function drawContourAccent(ctx,r,size,style,flash){
-  if(flash<=0)return;
-  const radius=emojiFX.flow?fxFlowDot(r,style)*1.65:size*1.65*style.glow;
-  const strength=flash*(emojiFX.max?.30:.46);
+  if(!emojiFX.contour)return;
+  const thickness=Math.max(.5,Math.min(1.5,emojiContourThickness/100));
+  const radius=(emojiFX.flow?fxFlowDot(r,style):size*style.glow)*(1.85+.55*thickness);
+  const strength=(emojiFX.max?.36:.52)+fxUnit(flash)*(emojiFX.max?.24:.32);
   for(let k=0;k<emojiColorBins;k++){
     const count=emojiCounts[k];
     if(!count)continue;
@@ -2024,7 +2025,7 @@ function drawContourAccent(ctx,r,size,style,flash){
       ctx.beginPath();
       for(let j=0;j<count;j++){
         const i=emojiBins[k*emojiN+j],depth=emojiDepth[i];
-        if(depth>.16)continue;
+        if(depth>.24)continue;
         const rr=radius*(pass===0?1.25:.80)*(1-.55*depth)*(1-.42*fxUnit(emojiRearShade[i]))*spatialLightFrame[i];
         const x=emojiXY[i*2],y=emojiXY[i*2+1];
         ctx.moveTo(x+rr,y);
@@ -4368,7 +4369,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   if(needsFit){
     // Reserve room for particle glow and attached FX.
     const glowMargin=
-      size*2.35*style.glow*spatialLightMax+4;
+      Math.max(size*2.35*style.glow,emojiFX.contour?(emojiFX.flow?fxFlowDot(r,style):size*style.glow)*(1.85+.55*thickness)*1.25:0)*spatialLightMax+4;
 
     const chroma=fxChromaticEnvelope();
 
@@ -4473,7 +4474,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   }
 
   drawFXChroma(ctx,r,size);
-  const contourFlash=playing&&emojiFX.contour?fxUnit(metrics.contourFlash||0):0;
+  const contourFlash=playing?fxUnit(metrics.contourFlash||0):0;
   drawContourAccent(ctx,r,size,style,contourFlash);
   drawFXAttached(ctx,r,playing,Number.isFinite(metrics.fxPanelBottom));
 
