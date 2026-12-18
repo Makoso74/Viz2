@@ -2010,29 +2010,59 @@ function fxFlowPadding(r,style,lightMax){
     );
 }
 
-// Shared palette-colored accent around dense projected points only.
+// Projected boundary shell: fixed storage, shared palette and current morph.
+const contourGridSize=96,contourReserve=1200;
+const contourGrid=new Uint16Array(contourGridSize*contourGridSize);
+const contourSources=new Uint16Array(emojiN);
+const contourNormals=new Float32Array(emojiN*2);
+function contourPadding(r){
+  return emojiFX.contour?r*.12*Math.max(.5,Math.min(1.5,emojiContourThickness/100))+Math.max(1,r*.018):0;
+}
 function drawContourAccent(ctx,r,size,style,flash){
-  if(!emojiFX.contour)return;
-  const thickness=Math.max(.5,Math.min(1.5,emojiContourThickness/100));
-  const radius=(emojiFX.flow?fxFlowDot(r,style):size*style.glow)*(1.85+.55*thickness);
-  const strength=(emojiFX.max?.36:.52)+fxUnit(flash)*(emojiFX.max?.24:.32);
-  for(let k=0;k<emojiColorBins;k++){
-    const count=emojiCounts[k];
-    if(!count)continue;
-    const rgb=emojiFX.rbw?fxRainbow[k%FX_COLORS]:emojiFlowColors[k];
-    for(let pass=0;pass<2;pass++){
-      ctx.fillStyle='rgba('+rgb+','+strength*(pass===0?.32:.68)+')';
-      ctx.beginPath();
-      for(let j=0;j<count;j++){
-        const i=emojiBins[k*emojiN+j],depth=emojiDepth[i];
-        if(depth>.24)continue;
-        const rr=radius*(pass===0?1.25:.80)*(1-.55*depth)*(1-.42*fxUnit(emojiRearShade[i]))*spatialLightFrame[i];
-        const x=emojiXY[i*2],y=emojiXY[i*2+1];
-        ctx.moveTo(x+rr,y);
-        ctx.arc(x,y,rr,0,emojiTau);
-      }
-      ctx.fill();
+  if(!emojiFX.contour||r<=0)return;
+  const kick=fxUnit(flash),thickness=Math.max(.5,Math.min(1.5,emojiContourThickness/100));
+  const grid=contourGridSize,mid=grid>>1;
+  let extent=r;
+  for(let i=0;i<emojiN;i++)extent=Math.max(extent,Math.abs(emojiXY[i*2]),Math.abs(emojiXY[i*2+1]));
+  const cell=Math.max(.5,extent/40,r*.045);
+  contourGrid.fill(0);
+  for(let i=0;i<emojiN;i++){
+    if(emojiDepth[i]>.35)continue;
+    const x=Math.floor(emojiXY[i*2]/cell)+mid,y=Math.floor(emojiXY[i*2+1]/cell)+mid;
+    contourGrid[y*grid+x]++;
+  }
+  let count=0;
+  for(let i=0;i<emojiN;i++){
+    if(emojiDepth[i]>.35)continue;
+    const x=Math.floor(emojiXY[i*2]/cell)+mid,y=Math.floor(emojiXY[i*2+1]/cell)+mid;
+    let nx=0,ny=0;
+    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+      if((dx||dy)&&!contourGrid[(y+dy)*grid+x+dx]){nx+=dx;ny+=dy;}
     }
+    const len=Math.hypot(nx,ny);
+    if(len<.5)continue;
+    contourSources[count]=i;contourNormals[count*2]=nx/len;contourNormals[count*2+1]=ny/len;count++;
+  }
+  if(!count)return;
+  const active=Math.min(contourReserve,400+800*kick);
+  const spread=r*thickness*(.035+.085*kick);
+  const dot=Math.max(.55,size*.82);
+  for(let k=0;k<emojiColorBins;k++){
+    const rgb=emojiFX.rbw?fxRainbow[k%FX_COLORS]:emojiFlowColors[k];
+    ctx.fillStyle='rgba('+rgb+','+(.58+.24*kick)+')';
+    ctx.beginPath();
+    for(let j=0;j<Math.ceil(active);j++){
+      const slot=Math.min(count-1,Math.floor(fxHash(j+28401)*count));
+      const i=contourSources[slot];
+      if(emojiPointColorBin[i]!==k)continue;
+      const nx=contourNormals[slot*2],ny=contourNormals[slot*2+1];
+      const d=spread*(.25+.75*fxHash(j+29101));
+      const side=(fxHash(j+29801)-.5)*cell*.8;
+      const x=emojiXY[i*2]+nx*d-ny*side,y=emojiXY[i*2+1]+ny*d+nx*side;
+      const rr=dot*(.65+.35*fxHash(j+30501))*Math.sqrt(Math.min(1,active-j));
+      ctx.moveTo(x+rr,y);ctx.arc(x,y,rr,0,emojiTau);
+    }
+    ctx.fill();
   }
 }
 
@@ -4048,7 +4078,7 @@ function fitFXAbovePanel(ctx,r,size,space,lightMax){
     ?fxFlowPadding(r,style,lightMax)
     :0;
   const arcs=emojiFX.arcs?r*.048+3.8*style.arc*.5:0;
-  const padding=Math.max(glow,ticks,flow,arcs);
+  const padding=Math.max(glow,ticks,flow,arcs,contourPadding(r));
   const extent=Math.max(
     bottom+padding,
     bottom*(1+split)+chromaDot,
@@ -4201,6 +4231,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   const needsFit=(!Number.isFinite(metrics.fxPanelBottom)&&
     (
       emojiFX.pulse||
+      emojiFX.contour||
       emojiFX.max||
       emojiFX.rift||
       emojiFX.flow||
@@ -4369,7 +4400,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   if(needsFit){
     // Reserve room for particle glow and attached FX.
     const glowMargin=
-      Math.max(size*2.35*style.glow,emojiFX.contour?(emojiFX.flow?fxFlowDot(r,style):size*style.glow)*(1.85+.55*thickness)*1.25:0)*spatialLightMax+4;
+      Math.max(size*2.35*style.glow*spatialLightMax,contourPadding(r))+4;
 
     const chroma=fxChromaticEnvelope();
 
@@ -4474,7 +4505,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   }
 
   drawFXChroma(ctx,r,size);
-  const contourFlash=playing?fxUnit(metrics.contourFlash||0):0;
+  const contourFlash=playing?Math.max(fxUnit(metrics.contourFlash||0),fxUnit(fxKick)):0;
   drawContourAccent(ctx,r,size,style,contourFlash);
   drawFXAttached(ctx,r,playing,Number.isFinite(metrics.fxPanelBottom));
 
