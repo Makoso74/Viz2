@@ -460,7 +460,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 <div class="vizMenu">
 <div class="row">
 <label class="btn">Файл<input type="file" id="fi" accept="audio/*,.mp3,.m4a,.wav"></label>
-<button id="backdropPick" type="button">Фон</button><input id="backdropInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden><span id="backdropStatus" role="status" aria-live="polite"></span><select id="emojiFigure" aria-label="Фигура эмодзи"><optgroup label="Эмодзи"><option value="0">🙂 Улыбка</option><option value="1">😎 В очках</option><option value="2">😻 Влюблённый</option><option value="3">❤️ Сердце</option><option value="4">⭐ Звезда</option><option value="5">🔥 Огонь</option><option value="36">🤩 Звёздные глаза</option><option value="37">👍 Палец вверх</option><option value="38">🚀 Ракета</option><option value="39">😈 Дьявол</option><option value="40">☠️ Череп и кости</option><option value="41">😺 Кот</option><option value="42">💀 Череп</option><option value="43">👑 Корона</option><option value="44">🐶 Собака</option><option value="45">🦊 Лиса</option><option value="46">🐼 Панда</option><option value="47">🐰 Кролик</option><option value="48">🐷 Свинья</option><option value="49">🐵 Обезьяна</option><option value="50">🐸 Лягушка</option><option value="51">🐔 Курица</option><option value="52">🐥 Цыплёнок</option><option value="53">🕷️ Паук</option><option value="54">🫎 Лось</option><option value="55">🌴 Пальма</option><option value="56">❄️ Снежинка</option><option value="57">🍭 Леденец</option><option value="58">⚽ Мяч</option><option value="59">😂 Смех</option><option value="60">😱 Ужас</option><option value="61">😜 Язык</option><option value="62">🤑 Деньги</option><option value="63">🤯 Взрыв</option><option value="64">👽 Пришелец</option><option value="65">👻 Призрак</option><option value="66">🤖 Робот</option><option value="67">🎃 Тыква</option><option value="68">🦉 Сова</option><option value="69">🦋 Бабочка</option><option value="70">🐙 Осьминог</option><option value="71">🛸 НЛО</option><option value="72">🪐 Планета</option><option value="73">🌙 Луна</option><option value="74">☀️ Солнце</option><option value="75">☄️ Комета</option><option value="76">🌵 Кактус</option><option value="77">🌻 Цветок</option><option value="78">🍀 Клевер</option><option value="79">⚡ Молния</option></optgroup><optgroup label="Геометрия">
+<button id="backdropPick" type="button">Фон</button><input id="backdropInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden><span id="backdropStatus" role="status" aria-live="polite"></span><select id="emojiFigure" aria-label="Фигура эмодзи"><optgroup label="Эмодзи"><option value="0">🙂 Улыбка</option><option value="1">😎 В очках</option><option value="2">😻 Влюблённый</option><option value="3">❤️ Сердце</option><option value="4">⭐ Звезда</option><option value="5">🔥 Огонь</option><option value="36">🤩 Звёздные глаза</option><option value="37">👍 Палец вверх</option><option value="38">🚀 Ракета</option><option value="39">😈 Дьявол</option><option value="40">☠️ Череп и кости</option><option value="41">😺 Кот</option><option value="42">💀 Череп</option><option value="43">👑 Корона</option><option value="44">🐶 Собака</option><option value="45">🦊 Лиса</option><option value="46">🐼 Панда</option><option value="47">🐰 Кролик</option><option value="48">🐷 Свинья</option><option value="49">🐵 Обезьяна</option><option value="50">🐸 Лягушка</option><option value="51">🐔 Курица</option><option value="52">🐥 Цыплёнок</option><option value="53">🕷️ Паук</option><option value="54">🫎 Лось</option><option value="55">🌴 Пальма</option><option value="56">❄️ Снежинка</option><option value="57">🍭 Леденец</option><option value="58">⚽ Мяч</option><option value="59">😂 Смех</option><option value="60">😱 Ужас</option><option value="61">😜 Язык</option><option value="62">🤑 Деньги</option><option value="63">🤯 Взрыв</option><option value="64">👽 Пришелец</option><option value="65">👻 Призрак</option><option value="66">🤖 Робот</option><option value="67">🎃 Тыква</option><option value="68">🦉 Сова</option><option value="69">🦋 Бабочка</option><option value="70">🐙 Осьминог</option><option value="71">🛸 НЛО</option><option value="72">🪐 Планета</option><option value="73">🌙 Луна</option><option value="74">☀️ Солнце</option><option value="75">☄️ Комета</option><option value="76">🌵 Кактус</option><option value="77">🌻 Цветок</option><option value="78">🍀 Клевер</option><option value="79">⚡ Молния</option><option value="80">🌹 Роза</option></optgroup><optgroup label="Геометрия">
   <option value="6">Spiral</option>
   <option value="7">Orbit</option>
   <option value="8">Kaleido</option>
@@ -3262,6 +3262,36 @@ function emojiAreaPoint(curve,i){
   }
   return curve.fn(emojiHash(i+43001));
 }
+// Rose: shared component definitions for flat, spatial and background models.
+function roseParts(){
+  const parts=[];
+  const stem=t=>[.09*Math.sin(t*Math.PI),-.20+1.07*t];
+  const petal=(angle,row)=>{
+    const radius=row===0?.43:.27, base=-.16, height=row===0?.66:.58;
+    const surface=(t,u)=>{
+      const w=Math.sin(Math.PI*t),a=angle+u*(row===0?1.05:.85)*w;
+      const r=.045+radius*Math.sin(t*Math.PI*.64);
+      return [r*Math.cos(a),base-height*t+.09*u*u*w,r*Math.sin(a)];
+    };
+    const outline=t=>{const q=t*2, v=q<=1?q:2-q;return surface(v,q<=1?-1:1).slice(0,2);};
+    return {fn:outline,weight:row===0? .105:.075,background:false,sample:(t,u,v)=>{const p=surface(t,2*u-1);p[2]+=(v-.5)*.025*Math.sin(Math.PI*t);return p;}};
+  };
+  // A closed cup outline is also the simplified small-copy silhouette.
+  parts.push({fn:t=>{const a=t*emojiTau;return [.45*Math.cos(a),-.48+.34*Math.sin(a)];},weight:.12,
+    sample:(t,u,v)=>{const a=t*emojiTau*19,r=.13+.22*Math.sqrt(u);return [r*Math.cos(a),-.48+.30*(2*v-1),r*Math.sin(a)];}});
+  for(let j=0;j<5;j++)parts.push(petal(j*emojiTau/5,0));
+  for(let j=0;j<3;j++)parts.push(petal((j+.5)*emojiTau/3,1));
+  parts.push({fn:t=>{const a=t*emojiTau*2.1,r=.18*t;return [r*Math.cos(a),-.57+r*.65*Math.sin(a)];},weight:.12,
+    sample:(t,u,v)=>{const a=t*emojiTau*2.1,r=.035+.13*t;return [r*Math.cos(a),-.76+.60*u,r*Math.sin(a)+(v-.5)*.02];}});
+  parts.push({fn:stem,weight:.12,sample:(t,u,v)=>{const p=stem(t),a=u*emojiTau,r=.035*Math.sqrt(v);return [p[0]+r*Math.cos(a),p[1],r*Math.sin(a)];}});
+  for(const side of [-1,1]){
+    const root=side<0?.42:.65, origin=stem(root), angle=side<0?0:.35;
+    const leaf=(t,u)=>{const w=.13*Math.sin(Math.PI*t)*u;return [origin[0]+side*.49*t,origin[1]-.26*t+w,.12*t*Math.sin(angle)+w*.55];};
+    parts.push({fn:t=>{const q=t*2;return leaf(q<=1?q:2-q,q<=1?1:-1).slice(0,2);},weight:.11,
+      sample:(t,u,v)=>{const p=leaf(t,2*u-1);p[2]+=(v-.5)*.025*Math.sin(Math.PI*t);return p;}});
+  }
+  return parts;
+}
 function emojiShape(kind) {
   if(emojiShapes[kind])return emojiShapes[kind];
   if(isGeometry(kind))return emojiShapes[kind]=geometryShape(kind-6);
@@ -3270,7 +3300,8 @@ function emojiShape(kind) {
   function ring(x,y,rx,ry,weight) { curve(function(t){return [x+rx*Math.cos(t*emojiTau),y+ry*Math.sin(t*emojiTau)];},weight); }
   function poly(p,weight) { curve(function(t){var z=t*(p.length-1),i=Math.min(p.length-2,Math.floor(z)),f=z-i;return [p[i][0]*(1-f)+p[i+1][0]*f,p[i][1]*(1-f)+p[i+1][1]*f];},weight); }
   function heart(x,y,r,weight) { curve(function(t){var a=t*emojiTau;return [x+r*Math.pow(Math.sin(a),3),y-r*(13*Math.cos(a)-5*Math.cos(2*a)-2*Math.cos(3*a)-Math.cos(4*a))/17];},weight); }
-  if(kind>=36){
+  if(kind===80)paths=roseParts();
+  else if(kind>=36){
     for(const d of extraEmojiPaths[kind-36]){
       if(d[0]==='r')ring(d[1],d[2],d[3],d[4],Math.PI*(d[3]+d[4]));
       else if(d[0]==='s'){const p=[];for(let j=0;j<=2*d[4];j++){const a=-Math.PI/2+j*Math.PI/d[4],r=d[3]*(j%2?.48:1);p.push([d[1]+r*Math.cos(a),d[2]+r*Math.sin(a)]);}poly(p,d[3]*4);}
@@ -3335,6 +3366,7 @@ function neonVectorPath(kind){
     lineTo(x,y){extent=Math.max(extent,Math.abs(x),Math.abs(y));vector.lineTo(x,y);}};
   if(!isGeometry(kind)){
     for(const curve of neonEmojiCurves[kind]){
+      if(curve.background===false)continue;
       for(let j=0;j<=96;j++){
         const [x,y]=curve.fn(j/96);
         if(j===0)path.moveTo(x,y);else path.lineTo(x,y);
@@ -3507,10 +3539,11 @@ function buildSpatialEmoji(kind,out){
   spatialMotionWeights[kind]=motion;
   const light=new Float32Array(emojiN);
   spatialLightWeights[kind]=light;
-  const defs=extraEmojiPaths[kind-36],curves=neonEmojiCurves[kind];
+  const curves=neonEmojiCurves[kind],defs=kind===80?curves.map(()=>[]):extraEmojiPaths[kind-36];
   const bodies=new Set(spatialBodyParts[kind]);
   const face=[36,39,40,41,42,44,45,46,47,48,49,50,59,60,61,62,63,64,65,66,67,68].includes(kind);
   const parts=defs.map((d,j)=>{
+    if(curves[j].sample)return {curve:curves[j],weight:curves[j].weight};
     const ring=d[0]==='r',body=bodies.has(j),curve=curves[j];
     let cx=0,cy=0,rx=0,ry=0;
     if(ring){[cx,cy,rx,ry]=d.slice(1);}
@@ -3539,7 +3572,10 @@ function buildSpatialEmoji(kind,out){
       const u=emojiHash(i+31001),v=emojiHash(i+32003);
       let x,y,z;
       light[i]=part.solid?(k%4===0?.68:1):part.body?1:1.16;
-      if(part.solid){
+      if(part.curve.sample){
+        [x,y,z]=part.curve.sample(t,u,v);
+        light[i]=k%4===0?.68:1;
+      }else if(part.solid){
         // Separate interior and surface samples, never duplicate a point.
         const interior=k%4===0;
         const layerCount=interior?Math.ceil(count/4):count-Math.ceil(count/4);
@@ -4565,14 +4601,14 @@ emojiAutoToggle.addEventListener('click',function(){
   setting();
 });
 
-// Frequency groups cover the full 0..79 catalog.
+// Frequency groups cover the full 0..80 catalog.
 // Each group contains both emoji and geometry.
 const emojiAutoPools=[
   // Bass-dominant.
   [2,3,5,6,9,10,11,12,23,26,28,32,38,39,40,42,43,48,53,58,63,66,70,72,75,79],
 
   // Mid-dominant.
-  [0,1,3,7,8,15,16,17,19,20,24,33,37,41,44,45,46,47,49,50,51,54,55,59,60,61,62,64,67,68,71,76],
+  [0,1,3,7,8,15,16,17,19,20,24,33,37,41,44,45,46,47,49,50,51,54,55,59,60,61,62,64,67,68,71,76,80],
 
   // High-dominant.
   [0,2,4,5,13,14,18,21,22,25,27,29,30,31,34,35,36,52,56,57,65,69,73,74,77,78]
