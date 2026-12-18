@@ -3486,18 +3486,23 @@ function getNeonSprite(kind,color){
   for(let y=1;y<size-1;y++)for(let x=1;x<size-1;x++){
     const i=y*size+x,p=i*4,dist=d[i],q=Math.min(1,dist/radius);
     const coverage=Math.max(0,Math.min(1,radius-dist+.75));
-    const glow=.58*Math.exp(-Math.max(0,dist-radius)/(scale*.085));
+    const glow=.42*Math.exp(-Math.max(0,dist-radius)/(scale*.105));
     if(!coverage&&glow<.004)continue;
     const gx=d[i+1]-d[i-1],gy=d[i+size]-d[i-size],len=Math.hypot(gx,gy)||1;
     const nz=Math.sqrt(Math.max(0,1-q*q)),nx=q*gx/len,ny=q*gy/len;
     const light=Math.max(0,-.38*nx-.58*ny+.72*nz);
-    const rim=Math.pow(q,5),spec=Math.pow(light,18)*.32;
-    const shade=.82+.42*light+.38*rim;
-    const coreAlpha=coverage*Math.min(1,.88+.12*rim+.18*spec);
-    const alpha=coreAlpha+glow*(1-coreAlpha);
+    const rim=Math.pow(q,5),spec=Math.pow(light,18)*.85;
+    const shade=.24+.52*light+.65*rim;
+    // Glass relief, narrow luminous core and soft halo share one cached sprite.
+    const glassAlpha=coverage*Math.min(1,.48+.48*rim+.45*spec);
+    const core=coverage*.96*Math.exp(-Math.pow(q/.28,2));
+    const bodyAlpha=glassAlpha+core*(1-glassAlpha);
+    const halo=glow*(1-coverage*.85);
+    const alpha=bodyAlpha+halo*(1-bodyAlpha);
     for(let k=0;k<3;k++){
-      const lit=Math.min(255,rgb[k]*shade+(255-rgb[k])*spec);
-      pixels[p+k]=(lit*coreAlpha+rgb[k]*glow*(1-coreAlpha))/alpha;
+      const glass=Math.min(255,rgb[k]*shade+(255-rgb[k]*shade)*spec);
+      const emission=rgb[k]+(255-rgb[k])*.42;
+      pixels[p+k]=(emission*core+glass*glassAlpha*(1-core)+rgb[k]*halo*(1-bodyAlpha))/alpha;
     }
     pixels[p+3]=255*alpha;
   }
