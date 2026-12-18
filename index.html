@@ -1416,6 +1416,12 @@ function fxStyle(){
     :fxNormalStyle;
 }
 
+// Shared electrical stroke profile and its maximum screen-space reach.
+const fxArcLayers=Object.freeze([[30,.025],[22,.045],[15,.09],[10,.18],[6,.65],[3.5,.95]]);
+function fxArcPadding(r,style){
+  return r*.06+fxArcLayers[0][0]*.5*style.arc*1.2;
+}
+
 function fxBoost(){
   return fxStyle().light;
 }
@@ -2382,7 +2388,7 @@ function drawFXAttached(ctx,r,active,panelOpen){
           }
 
           const margin=
-            r*.048+3.8*style.arc*.5;
+            fxArcPadding(r,style);
 
           ctx.beginPath();
 
@@ -2486,40 +2492,20 @@ function drawFXAttached(ctx,r,active,panelOpen){
 
           ctx.lineTo(x+dx,y+dy);
 
-          // Independent RGB color for both electrical layers.
-          ctx.strokeStyle='rgba('+arcRGB.join(',')+','+fxAlpha(
-            fxUnit(alpha*(emojiFX.max?.65:.40))
-          )+')';
-          ctx.lineWidth=4.5*style.arc;
-          ctx.stroke();
-
-          // Bright tinted electrical channel.
-          const channels=arcRGB;
-
-          const tint=emojiFX.max?.88:.78;
-
-          const red=Math.round(
-            channels[0]+
-            (255-channels[0])*tint
-          );
-
-          const green=Math.round(
-            channels[1]+
-            (255-channels[1])*tint
-          );
-
-          const blue=Math.round(
-            channels[2]+
-            (255-channels[2])*tint
-          );
-
-          ctx.strokeStyle=
-            'rgba('+red+','+green+','+blue+','+
-            fxUnit(
-              alpha*(emojiFX.max?1.35:1)
-            )+')';
-
-          ctx.lineWidth=1.35*style.arc;
+          // Reuse the same electrical path for the soft halo, channel and core.
+          const bass=fxUnit(fxBass);
+          const light=alpha*(1+.45*bass);
+          const width=style.arc*(1+.20*bass);
+          const rgb=arcRGB.join(',');
+          for(const [w,opacity] of fxArcLayers){
+            ctx.strokeStyle='rgba('+rgb+','+fxAlpha(light*opacity)+')';
+            ctx.lineWidth=w*width;
+            ctx.stroke();
+          }
+          const tint=.80;
+          const core=arcRGB.map(v=>Math.round(v+(255-v)*tint)).join(',');
+          ctx.strokeStyle='rgba('+core+','+fxAlpha(light)+')';
+          ctx.lineWidth=2.2*width;
           ctx.stroke();
         }
       }finally{
@@ -4074,7 +4060,7 @@ function fitFXAbovePanel(ctx,r,size,space,lightMax){
   const flow=emojiFX.flow
     ?fxFlowPadding(r,style,lightMax)
     :0;
-  const arcs=emojiFX.arcs?r*.048+3.8*style.arc*.5:0;
+  const arcs=emojiFX.arcs?fxArcPadding(r,style):0;
   const padding=Math.max(glow,ticks,flow,arcs,contourPadding(r));
   const extent=Math.max(
     bottom+padding,
@@ -4420,7 +4406,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
       ?fxFlowPadding(r,style,spatialLightMax)
       :0;
     const arcMargin=emojiFX.arcs
-      ?r*.06+3.8*style.arc
+      ?fxArcPadding(r,style)
       :0;
 
     const margin=Math.max(
