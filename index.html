@@ -863,7 +863,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
           ctx.fill();
         }
       }
-      drawEmojiCenter(ctx,{r,t:emojiTime,drive,punch,contourFlash:active?unit(contourHit*gain):0,fxFitX,fxFitY,fxPanelBottom},clock,active);
+      drawEmojiCenter(ctx,{r,t:emojiTime,drive,punch,bass:active?unit(bass):0,fxFitX,fxFitY,fxPanelBottom},clock,active);
     } finally {
       ctx.restore();
       // Canvas paths are not part of the save/restore stack.
@@ -2016,7 +2016,7 @@ const contourGrid=new Uint16Array(contourGridSize*contourGridSize);
 const contourSources=new Uint16Array(contourReserve);
 const contourNormals=new Float32Array(contourReserve*2);
 const contourWeight=new Float32Array(contourReserve);
-let contourActive=0,contourSpread=0,contourWasOn=false;
+let contourActive=0,contourSpread=0,contourBass=0,contourWasOn=false;
 {
   const dense=[];
   for(let i=0;i<emojiN;i++)if(emojiDepth[i]<=.35)dense.push(i);
@@ -2028,9 +2028,9 @@ let contourActive=0,contourSpread=0,contourWasOn=false;
 function contourPadding(r){
   return emojiFX.contour?r*.065*Math.max(.5,Math.min(1.5,emojiContourThickness/100))+Math.max(1,r*.025):0;
 }
-function prepareContour(r,flash){
-  if(!emojiFX.contour||r<=0){contourActive=0;contourWasOn=false;return;}
-  const kick=fxUnit(flash),thickness=Math.max(.5,Math.min(1.5,emojiContourThickness/100));
+function prepareContour(r,bass){
+  if(!emojiFX.contour||r<=0){contourActive=0;contourBass=0;contourWasOn=false;return;}
+  const kick=fxUnit(bass),thickness=Math.max(.5,Math.min(1.5,emojiContourThickness/100));
   const grid=contourGridSize,mid=grid>>1;
   let extent=r;
   for(let i=0;i<emojiN;i++)extent=Math.max(extent,Math.abs(emojiXY[i*2]),Math.abs(emojiXY[i*2+1]));
@@ -2043,7 +2043,8 @@ function prepareContour(r,flash){
   }
   const blend=contourWasOn?.18:1;
   contourActive+=(400+800*kick-contourActive)*blend;
-  contourSpread+=(r*thickness*(.022+.043*kick)-contourSpread)*blend;
+  contourBass+=(kick-contourBass)*blend;
+  contourSpread+=(r*thickness*(.012+.018*kick)-contourSpread)*blend;
   for(let j=0;j<contourReserve;j++){
     const i=contourSources[j],p=j*2;
     const x=Math.floor(emojiXY[i*2]/cell)+mid,y=Math.floor(emojiXY[i*2+1]/cell)+mid;
@@ -2094,11 +2095,14 @@ function drawFXFlow(ctx,r,style,active){
         ?(pass===1?fxRainbowCore:fxRainbow)[k%FX_COLORS]
         :(pass===1?emojiFlowCoreColors:emojiFlowColors)[k];
       ctx.fillStyle='rgba('+rgb+','+alpha+')';
+      for(let shellPass=0;shellPass<(contourActive>0?2:1);shellPass++){
+      ctx.save();
+      if(shellPass){ctx.globalCompositeOperation="lighter";ctx.globalAlpha*=.45+.55*contourBass;}
       ctx.beginPath();
-      for(let j=0;j<count+Math.ceil(contourActive);j++){
+      for(let j=shellPass?count:0;j<(shellPass?count+Math.ceil(contourActive):count);j++){
         const shell=j-count;
         const i=shell<0?emojiBins[k*emojiN+j]:contourSources[shell];
-        if(shell>=0&&(emojiPointColorBin[i]!==k))continue;
+        if(shell>=0&&(emojiPointColorBin[i]!==k||contourWeight[shell]<.30))continue;
 
         const depth=emojiDepth[i];
 
@@ -2187,6 +2191,9 @@ function drawFXFlow(ctx,r,style,active){
       }
 
       ctx.fill();
+      if(shellPass&&contourBass>.01){ctx.globalAlpha*=contourBass;ctx.fill();}
+      ctx.restore();
+      }
     }
   }
 }
@@ -4501,8 +4508,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   }
 
   drawFXChroma(ctx,r,size);
-  const contourFlash=playing?Math.max(fxUnit(metrics.contourFlash||0),fxUnit(fxKick)):0;
-  prepareContour(r,contourFlash);
+  prepareContour(r,playing?fxUnit(metrics.bass||0):0);
   drawFXAttached(ctx,r,playing,Number.isFinite(metrics.fxPanelBottom));
 
   if(emojiFX.flow)return;
@@ -4518,12 +4524,15 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
         ?(layer===2?fxRainbowCore:fxRainbow)[k%FX_COLORS]
         :(layer===2?emojiFlowCoreColors:emojiFlowColors)[k];
       ctx.fillStyle='rgba('+rgb+','+opacity+')';
-      ctx.beginPath();
       const baseCount=emojiCounts[k];
-      for(var j=0;j<baseCount+Math.ceil(contourActive);j++){
+      for(let shellPass=0;shellPass<(contourActive>0?2:1);shellPass++){
+      ctx.save();
+      if(shellPass){ctx.globalCompositeOperation="lighter";ctx.globalAlpha*=.45+.55*contourBass;}
+      ctx.beginPath();
+      for(var j=shellPass?baseCount:0;j<(shellPass?baseCount+Math.ceil(contourActive):baseCount);j++){
         const shell=j-baseCount;
         var i=shell<0?emojiBins[k*emojiN+j]:contourSources[shell];
-        if(shell>=0&&(emojiPointColorBin[i]!==k))continue;
+        if(shell>=0&&(emojiPointColorBin[i]!==k||contourWeight[shell]<.30))continue;
         var depth=emojiDepth[i];
 
         // Stable luminous accents inside the dense contour.
@@ -4599,6 +4608,9 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
       }
 
       ctx.fill();
+      if(shellPass&&contourBass>.01){ctx.globalAlpha*=contourBass;ctx.fill();}
+      ctx.restore();
+      }
     }
   }
 }
