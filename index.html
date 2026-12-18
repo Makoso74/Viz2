@@ -2010,16 +2010,26 @@ function fxFlowPadding(r,style,lightMax){
     );
 }
 
-// Projected boundary shell: fixed storage, shared palette and current morph.
+// Stable projected shell: each reserve particle owns a fixed source point.
 const contourGridSize=96,contourReserve=1200;
 const contourGrid=new Uint16Array(contourGridSize*contourGridSize);
-const contourSources=new Uint16Array(emojiN);
-const contourNormals=new Float32Array(emojiN*2);
-function contourPadding(r){
-  return emojiFX.contour?r*.12*Math.max(.5,Math.min(1.5,emojiContourThickness/100))+Math.max(1,r*.018):0;
+const contourSources=new Uint16Array(contourReserve);
+const contourNormals=new Float32Array(contourReserve*2);
+const contourWeight=new Float32Array(contourReserve);
+let contourActive=0,contourSpread=0,contourWasOn=false;
+{
+  const dense=[];
+  for(let i=0;i<emojiN;i++)if(emojiDepth[i]<=.35)dense.push(i);
+  for(let j=0;j<contourReserve;j++)contourSources[j]=dense[Math.floor(j*dense.length/contourReserve)];
+  // Interleave the reserve across the whole figure at every activation level.
+  const ordered=contourSources.slice();
+  for(let j=0;j<contourReserve;j++)contourSources[j]=ordered[(j*719)%contourReserve];
 }
-function drawContourAccent(ctx,r,size,style,flash){
-  if(!emojiFX.contour||r<=0)return;
+function contourPadding(r){
+  return emojiFX.contour?r*.065*Math.max(.5,Math.min(1.5,emojiContourThickness/100))+Math.max(1,r*.025):0;
+}
+function prepareContour(r,flash){
+  if(!emojiFX.contour||r<=0){contourActive=0;contourWasOn=false;return;}
   const kick=fxUnit(flash),thickness=Math.max(.5,Math.min(1.5,emojiContourThickness/100));
   const grid=contourGridSize,mid=grid>>1;
   let extent=r;
@@ -2031,39 +2041,22 @@ function drawContourAccent(ctx,r,size,style,flash){
     const x=Math.floor(emojiXY[i*2]/cell)+mid,y=Math.floor(emojiXY[i*2+1]/cell)+mid;
     contourGrid[y*grid+x]++;
   }
-  let count=0;
-  for(let i=0;i<emojiN;i++){
-    if(emojiDepth[i]>.35)continue;
+  const blend=contourWasOn?.18:1;
+  contourActive+=(400+800*kick-contourActive)*blend;
+  contourSpread+=(r*thickness*(.022+.043*kick)-contourSpread)*blend;
+  for(let j=0;j<contourReserve;j++){
+    const i=contourSources[j],p=j*2;
     const x=Math.floor(emojiXY[i*2]/cell)+mid,y=Math.floor(emojiXY[i*2+1]/cell)+mid;
     let nx=0,ny=0;
-    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
-      if((dx||dy)&&!contourGrid[(y+dy)*grid+x+dx]){nx+=dx;ny+=dy;}
+    for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){
+      if(dx||dy){const w=1/(dx*dx+dy*dy);if(!contourGrid[(y+dy)*grid+x+dx]){nx+=dx*w;ny+=dy*w;}}
     }
-    const len=Math.hypot(nx,ny);
-    if(len<.5)continue;
-    contourSources[count]=i;contourNormals[count*2]=nx/len;contourNormals[count*2+1]=ny/len;count++;
+    const len=Math.hypot(nx,ny),weight=Math.min(1,len/2);
+    contourNormals[p]+=( (len>.001?nx/len:0)-contourNormals[p])*blend;
+    contourNormals[p+1]+=( (len>.001?ny/len:0)-contourNormals[p+1])*blend;
+    contourWeight[j]+=(weight-contourWeight[j])*blend;
   }
-  if(!count)return;
-  const active=Math.min(contourReserve,400+800*kick);
-  const spread=r*thickness*(.035+.085*kick);
-  const dot=Math.max(.55,size*.82);
-  for(let k=0;k<emojiColorBins;k++){
-    const rgb=emojiFX.rbw?fxRainbow[k%FX_COLORS]:emojiFlowColors[k];
-    ctx.fillStyle='rgba('+rgb+','+(.58+.24*kick)+')';
-    ctx.beginPath();
-    for(let j=0;j<Math.ceil(active);j++){
-      const slot=Math.min(count-1,Math.floor(fxHash(j+28401)*count));
-      const i=contourSources[slot];
-      if(emojiPointColorBin[i]!==k)continue;
-      const nx=contourNormals[slot*2],ny=contourNormals[slot*2+1];
-      const d=spread*(.25+.75*fxHash(j+29101));
-      const side=(fxHash(j+29801)-.5)*cell*.8;
-      const x=emojiXY[i*2]+nx*d-ny*side,y=emojiXY[i*2+1]+ny*d+nx*side;
-      const rr=dot*(.65+.35*fxHash(j+30501))*Math.sqrt(Math.min(1,active-j));
-      ctx.moveTo(x+rr,y);ctx.arc(x,y,rr,0,emojiTau);
-    }
-    ctx.fill();
-  }
+  contourWasOn=true;
 }
 
 // Palette-tinted luminous core, shared by both particle renderers.
@@ -2102,8 +2095,10 @@ function drawFXFlow(ctx,r,style,active){
         :(pass===1?emojiFlowCoreColors:emojiFlowColors)[k];
       ctx.fillStyle='rgba('+rgb+','+alpha+')';
       ctx.beginPath();
-      for(let j=0;j<count;j++){
-        const i=emojiBins[k*emojiN+j];
+      for(let j=0;j<count+Math.ceil(contourActive);j++){
+        const shell=j-count;
+        const i=shell<0?emojiBins[k*emojiN+j]:contourSources[shell];
+        if(shell>=0&&(emojiPointColorBin[i]!==k))continue;
 
         const depth=emojiDepth[i];
 
@@ -2111,8 +2106,9 @@ function drawFXFlow(ctx,r,style,active){
           emojiRearShade[i]
         );
 
-        const x=emojiXY[i*2];
-        const y=emojiXY[i*2+1];
+        const distance=shell<0?0:contourSpread*contourWeight[shell]*(.45+.55*Math.min(1,contourActive-shell));
+        const x=emojiXY[i*2]+(shell<0?0:contourNormals[shell*2]*distance);
+        const y=emojiXY[i*2+1]+(shell<0?0:contourNormals[shell*2+1]*distance);
 
         // Contour points retain dense micro-centers.
         // Peripheral dust remains less concentrated.
@@ -4506,7 +4502,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
 
   drawFXChroma(ctx,r,size);
   const contourFlash=playing?Math.max(fxUnit(metrics.contourFlash||0),fxUnit(fxKick)):0;
-  drawContourAccent(ctx,r,size,style,contourFlash);
+  prepareContour(r,contourFlash);
   drawFXAttached(ctx,r,playing,Number.isFinite(metrics.fxPanelBottom));
 
   if(emojiFX.flow)return;
@@ -4523,8 +4519,11 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
         :(layer===2?emojiFlowCoreColors:emojiFlowColors)[k];
       ctx.fillStyle='rgba('+rgb+','+opacity+')';
       ctx.beginPath();
-      for(var j=0;j<emojiCounts[k];j++){
-        var i=emojiBins[k*emojiN+j];
+      const baseCount=emojiCounts[k];
+      for(var j=0;j<baseCount+Math.ceil(contourActive);j++){
+        const shell=j-baseCount;
+        var i=shell<0?emojiBins[k*emojiN+j]:contourSources[shell];
+        if(shell>=0&&(emojiPointColorBin[i]!==k))continue;
         var depth=emojiDepth[i];
 
         // Stable luminous accents inside the dense contour.
@@ -4537,6 +4536,11 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
 
         var x=emojiXY[i*2];
         var y=emojiXY[i*2+1];
+        if(shell>=0){
+          const distance=contourSpread*contourWeight[shell]*(.45+.55*Math.min(1,contourActive-shell));
+          x+=contourNormals[shell*2]*distance;
+          y+=contourNormals[shell*2+1]*distance;
+        }
         var dot;
 
         if(layer===0){
