@@ -511,6 +511,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 <div class="effectsGrid">
     <button type="button" data-fx="vortex" aria-pressed="false">Vortex</button>
     <button type="button" data-fx="arcs" aria-pressed="false">Arcs</button>
+    <button type="button" data-fx="spikes" aria-pressed="false">Spikes</button>
     <button type="button" data-fx="pulse" aria-pressed="false">Pulse</button>
     <button type="button" data-fx="sparks" aria-pressed="true">Sparks</button>
     <button type="button" data-fx="hyp" aria-pressed="false">Hyp</button>
@@ -531,6 +532,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 <button id="pl" aria-label="Воспроизвести" disabled>▶</button>
 <button id="pa" aria-label="Пауза" disabled>⏸</button>
 <button id="st" aria-label="Стоп" disabled>■</button>
+<button id="recBtn" type="button" hidden title="Записать клип">Запись</button>
 </div>
 <div class="prog"><span class="tm" id="ct">0:00</span><input type="range" aria-label="Позиция воспроизведения" id="pr" disabled min="0" max="100" value="0" step="0.1"><span class="tm" id="du">0:00</span></div>
 </div>
@@ -981,6 +983,7 @@ async function keepAwake(){if(!playing||wake||!navigator.wakeLock||document.hidd
 
 function muteOutput(muted){if(output&&ac){output.gain.cancelScheduledValues(ac.currentTime);output.gain.setValueAtTime(muted?0:1,ac.currentTime)}}
 function halt(preserveIntent=false){
+  stopClip();
   fxPreviousTime=null;
 
   muteOutput(true);
@@ -1069,6 +1072,8 @@ var emojiContourThickness=100,
     dotAmplitude=100,
     haloFlashStrength=100,
     backdropBrightness=25,neonCount=0,neonSize=100,neonColor="#ff0044";
+var spikeColor="#36bfff",spikeRGB="54,191,255";
+function setSpikeColor(value){const color=normalizeColor(value);if(color){spikeColor=color;spikeRGB=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)).join(",");}}
 var arcColor="#36bfff",arcRGB=[54,191,255];
 function setArcColor(value){
   const color=normalizeColor(value);
@@ -1100,7 +1105,7 @@ function setting(){
         backdropBrightness:rangeManual["range:photo"]??backdropBrightness,
         neonCount:rangeManual["range:neon2d"]??neonCount,
         neonSize:rangeManual["range:neonSize"]??neonSize,
-        neonColor,arcColor,
+        neonColor,arcColor,spikeColor,
         emoji3D:fxManual['3d'],
         emojiAuto,
         autoExcludedFigures:[...autoExcludedFigures],
@@ -1113,13 +1118,14 @@ function setting(){
 var amp=1,ampSm=1,figScale=1,figScaleSm=1,energySm=0,bassSm=0,freqBuf=null;
 var quality=2,slowTime=0,fastTime=0;
 function adaptQuality(ms){
+if(clipSession){slowTime=fastTime=0;return}
 if(ms>250||document.hidden){slowTime=fastTime=0;return}
 if(ms>21){slowTime+=ms;fastTime=0}else if(ms<18){fastTime+=ms;slowTime=Math.max(0,slowTime-ms)}else{slowTime=Math.max(0,slowTime-ms);fastTime=0}
 if(slowTime>2500&&quality>0){quality--;slowTime=fastTime=0;resize()}
 else if(fastTime>18000&&quality<2){quality++;slowTime=fastTime=0;resize()}
 }
 function lerp(a,b,t){return a+(b-a)*t}
-function resize(){var d=Math.min(devicePixelRatio||1,[1,1.5,2][quality]),r=c.getBoundingClientRect();if(r.width!==sparkViewportWidth||r.height!==sparkViewportHeight){sparkViewportWidth=r.width;sparkViewportHeight=r.height;resetFXSparks()}c.width=Math.max(1,r.width*d|0);c.height=Math.max(1,r.height*d|0);ctx.setTransform(d,0,0,d,0,0);if(!playing||transportDirect)idle()}
+function resize(){if(clipSession){var bounds=c.getBoundingClientRect();if(bounds.width===clipSession.width&&bounds.height===clipSession.height)return;stopClip();}var d=Math.min(devicePixelRatio||1,[1,1.5,2][quality]),r=c.getBoundingClientRect();if(r.width!==sparkViewportWidth||r.height!==sparkViewportHeight){sparkViewportWidth=r.width;sparkViewportHeight=r.height;resetFXSparks()}c.width=Math.max(1,r.width*d|0);c.height=Math.max(1,r.height*d|0);ctx.setTransform(d,0,0,d,0,0);if(!playing||transportDirect)idle()}
 var emojiChoice=0;
 var emojiFrom = null, emojiTo = null, emojiStart = 0;
 var emojiN = 2400, emojiTau = Math.PI*2;
@@ -1230,6 +1236,7 @@ function updateEmojiDepthMix(time,playing){
 const emojiFX={
   vortex:false,
   arcs:false,
+  spikes:false,
   pulse:false,
   sparks:true,
   hyp:false,
@@ -2211,10 +2218,50 @@ function drawFXFlow(ctx,r,style,active){
   }
 }
 
+// Bounded projected surface emitters, shared canvas and audio envelope.
+const spikeSlots=40,spikeAnchors=new Int32Array(spikeSlots),spikeScores=new Float32Array(spikeSlots);
+function spikePadding(r){return emojiFX.spikes?r*.40+8:0;}
+function drawFXSpikes(ctx,r,active,style){
+  if(!emojiFX.spikes||!active||r<=0)return;
+  const cycle=fxCycles.spikes;
+  const phase=cycle?Math.max(0,fxPosition()-(fxStarts.spikes||0))%(cycle.on+cycle.off):1;
+  const fade=cycle?fxUnit(Math.min(phase,cycle.on-phase)/.22):1;
+  const kick=fxUnit(fxBass*.8+fxDrive*.2);
+  if(fade<=0||kick<.015)return;
+  spikeAnchors.fill(-1);spikeScores.fill(-1);
+  for(let i=0;i<emojiN;i++){
+    if(emojiDepth[i]>.35)continue;
+    const x=emojiXY[i*2],y=emojiXY[i*2+1],d=Math.hypot(x,y);
+    if(d<r*.12)continue;
+    const slot=Math.min(spikeSlots-1,Math.floor((Math.atan2(y,x)+Math.PI)/FX_TAU*spikeSlots));
+    if(d>spikeScores[slot]){spikeScores[slot]=d;spikeAnchors[slot]=i;}
+  }
+  const count=20+Math.round(20*kick),points=12+Math.round(24*kick);
+  const dot=Math.max(.65,r*.006)*style.core;
+  const core=particleCoreRGB(spikeRGB);
+  for(let j=0;j<count;j++){
+    const slot=(j*17)%spikeSlots,i=spikeAnchors[slot];
+    if(i<0)continue;
+    const x=emojiXY[i*2],y=emojiXY[i*2+1],d=spikeScores[slot],nx=x/d,ny=y/d;
+    const length=r*(.06+.28*kick)*(.65+.35*fxHash(slot+891))*fade;
+    const alpha=fade*(.28+.65*kick)*(1-.5*emojiRearShade[i]);
+    for(let k=0;k<points;k++){
+      const t=(k+.5)/points,spread=r*.025*(1-t)*(.5+.5*kick);
+      const offset=(fxHash(slot*101+k*31+712)-.5)*2*spread;
+      const px=x+nx*length*t-ny*offset,py=y+ny*length*t+nx*offset;
+      const radius=dot*(1-.48*t);
+      ctx.fillStyle='rgba('+spikeRGB+','+fxUnit(alpha*.12*style.light)+')';
+      ctx.beginPath();ctx.arc(px,py,radius*3,0,FX_TAU);ctx.fill();
+      ctx.fillStyle='rgba('+core+','+fxUnit(alpha*style.light)+')';
+      ctx.beginPath();ctx.arc(px,py,radius,0,FX_TAU);ctx.fill();
+    }
+  }
+}
 function drawFXAttached(ctx,r,active,panelOpen){
   if(
     !emojiFX.flow&&
     !emojiFX.arcs&&
+    !emojiFX.spikes&&
     !emojiFX.ticks
   )return;
 
@@ -2233,6 +2280,8 @@ function drawFXAttached(ctx,r,active,panelOpen){
     ctx.lineCap='round';
     ctx.lineJoin='round';
     ctx.shadowBlur=0;
+
+    drawFXSpikes(ctx,r,active,style);
 
     // FLOW: projected micro-particle clouds.
     if(emojiFX.flow){
@@ -4061,7 +4110,7 @@ function fitFXAbovePanel(ctx,r,size,space,lightMax){
     ?fxFlowPadding(r,style,lightMax)
     :0;
   const arcs=emojiFX.arcs?fxArcPadding(r,style):0;
-  const padding=Math.max(glow,ticks,flow,arcs,contourPadding(r));
+  const padding=Math.max(glow,ticks,flow,arcs,spikePadding(r),contourPadding(r));
   const extent=Math.max(
     bottom+padding,
     bottom*(1+split)+chromaDot,
@@ -4219,7 +4268,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
       emojiFX.rift||
       emojiFX.flow||
       emojiFX.ticks||
-      emojiFX.arcs
+      emojiFX.arcs||emojiFX.spikes
     )&&
     Number.isFinite(metrics.fxFitX)&&
     Number.isFinite(metrics.fxFitY)
@@ -4414,7 +4463,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
       chromaMargin,
       tickMargin,
       flowMargin,
-      arcMargin
+      arcMargin,spikePadding(r)
     )+3;
 
     const availableX=Math.max(
@@ -4926,19 +4975,26 @@ function updateFXCycles(force=false){
 }
 const fxDialog=document.getElementById('fxCycleDialog');
 const fxArcColorRow=document.getElementById('fxArcColorRow'),fxArcColor=document.getElementById('fxArcColor');
-fxArcColor.addEventListener('input',()=>{if(fxEditButton?.dataset.fx==='arcs'){setArcColor(fxArcColor.value);setting();}});
-fxArcColor.addEventListener('change',()=>{if(fxEditButton?.dataset.fx==='arcs'&&arcColor!==fxArcColor.value){setArcColor(fxArcColor.value);setting();}});
+function syncFXColor(){
+  const key=fxEditButton?.dataset.fx;
+  if(key==='arcs')setArcColor(fxArcColor.value);
+  else if(key==='spikes')setSpikeColor(fxArcColor.value);
+  else return;
+  setting();
+}
+fxArcColor.addEventListener('input',syncFXColor);
+fxArcColor.addEventListener('change',syncFXColor);
 const fxOn=document.getElementById('fxCycleOn'),fxOff=document.getElementById('fxCycleOff');
 let fxEditButton=null,fxPress=null,fxSuppress=null;
 function cycleKey(button){return button.dataset.fx||rangeControls.key();}
 function openFXCycle(button){
   if(fxDialog.open)return;
   fxEditButton=button;
-  fxArcColorRow.hidden=button.dataset.fx!=='arcs';
-  if(!fxArcColorRow.hidden)fxArcColor.value=arcColor;
+  fxArcColorRow.hidden=!['arcs','spikes'].includes(button.dataset.fx);
+  if(!fxArcColorRow.hidden){fxArcColor.value=button.dataset.fx==='spikes'?spikeColor:arcColor;fxArcColor.setAttribute('aria-label','Цвет '+button.textContent);}
   const cycle=fxCycles[cycleKey(button)];
   document.getElementById('fxCycleTitle').textContent='Цикл '+(button.dataset.fx?button.textContent:rangeControls.label());
-  fxOn.value=cycle?cycle.on:20;fxOff.value=cycle?cycle.off:10;
+  fxOn.value=cycle?cycle.on:button.dataset.fx==='spikes'?30:20;fxOff.value=cycle?cycle.off:button.dataset.fx==='spikes'?20:10;
   fxDialog.showModal();
 }
 function saveFXCycle(cycle){
@@ -5101,6 +5157,7 @@ function retireTransportAudio(current){
   current.pause();current.removeAttribute('src');current.load();
 }
 function detachTransportGraph(){
+  stopClip();
   var context=ac;ac=null;transportWatched=null;
   for(var node of [src,an,output])if(node){try{node.disconnect()}catch(e){}}
   src=an=output=null;
@@ -5535,6 +5592,7 @@ function recoverForegroundTransport(){
 
 function transportVisibilityChanged(){
   if(document.hidden){
+    stopClip();
     if(transportWanted){
       transportForegroundPending=true;
       transportRecoveryUsed=false;
@@ -5615,7 +5673,7 @@ pa.onclick=function(){
   showUI();
 };
 st.onclick=stop;
-pr.oninput=function(){if(audio&&mediaState==='ready'&&audio.readyState>=1){audio.currentTime=+pr.value;resetEmojiFX();resetEmojiAuto();resetBeat();resetBackdrop();idle();ct.textContent=fmt(audio.currentTime)}};
+pr.oninput=function(){if(audio&&mediaState==='ready'&&audio.readyState>=1){stopClip();audio.currentTime=+pr.value;resetEmojiFX();resetEmojiAuto();resetBeat();resetBackdrop();idle();ct.textContent=fmt(audio.currentTime)}};
 var fxPanelTop=Infinity;
 
 function updateFXPanelBounds(){
@@ -5772,6 +5830,7 @@ try{
     neonSize=normalizeVisualRange(saved.neonSize,50,200,100,1);
     neonColor=normalizeColor(saved.neonColor)||neonColor;
     setArcColor(saved.arcColor);
+    setSpikeColor(saved.spikeColor);
     emoji3D=saved.emoji3D===true;
     emojiAuto=saved.emojiAuto===true;
     autoExcludedFigures=normalizeAutoExcluded(saved.autoExcludedFigures);
@@ -5923,8 +5982,98 @@ function bindCombinedVisualRange(){
   input.addEventListener('change',setting);
 }
 
+// Clip capture: existing canvas and analyser, no second playback or render loop.
+var clipSession=null,clipFile=null,clipSharing=false,clipPress=0,clipLong=false;
+var clipBtn=document.getElementById('recBtn');
+var clipSupported=typeof MediaRecorder!=='undefined'&&typeof c.captureStream==='function';
+clipBtn.hidden=!clipSupported;
+function clipUI(){
+  clipBtn.disabled=clipSharing||!!(clipSession&&clipSession.stopping);
+  clipBtn.style.color=clipSession?'#ff5a5a':'';
+  clipBtn.textContent=clipSession?(clipSession.stopping?'…':'● '+fmt((performance.now()-clipSession.started)/1000)):(clipFile?'Сохранить':'Запись');
+  clipBtn.title=clipFile?'Сохранить клип (долгое нажатие — удалить)':'Записать клип';
+}
+function clipNotice(message){alert(message);}
+function releaseClip(session){
+  clearInterval(session.timer);clearTimeout(session.watchdog);
+  if(session.node&&session.dest){try{session.node.disconnect(session.dest)}catch(e){}}
+  if(session.stream)for(const track of session.stream.getTracks())track.stop();
+  if(session.dest)for(const track of session.dest.stream.getTracks())track.stop();
+  if(session.rec){session.rec.ondataavailable=session.rec.onstop=session.rec.onerror=null;}
+  if(clipSession===session)clipSession=null;
+}
+function finishClip(session,failed){
+  if(clipSession!==session)return;
+  const type=session.rec&&(session.rec.mimeType||session.chunks[0]?.type);
+  releaseClip(session);
+  if(!failed&&type&&session.chunks.length){
+    const mime=type.split(';')[0];
+    const name='neon-drive-'+new Date().toISOString().replace(/[:.]/g,'-')+(mime==='video/mp4'?'.mp4':'.webm');
+    clipFile=new File(session.chunks,name,{type:mime});
+  }
+  session.chunks.length=0;clipUI();
+  if(failed||!clipFile)clipNotice('Не удалось завершить запись видео.');
+}
+function stopClip(){
+  const session=clipSession;if(!session||session.stopping)return;
+  session.stopping=true;clipUI();
+  try{if(session.rec.state!=='inactive')session.rec.stop();
+    session.watchdog=setTimeout(()=>finishClip(session,true),10000);
+  }catch(e){finishClip(session,true);}
+}
+function startClip(){
+  if(!clipSupported||clipSession||clipFile)return;
+  if(!playing||!audio||audio.paused||transportDirect||!an||!ac||ac.state!=='running'){
+    clipNotice('Запусти музыку в режиме визуализации. В прямом режиме звука запись недоступна.');return;
+  }
+  const bounds=c.getBoundingClientRect();
+  const session={width:bounds.width,height:bounds.height,node:an,chunks:[],started:performance.now(),bytes:0};
+  clipSession=session;
+  try{
+    session.stream=c.captureStream(60);
+    session.dest=ac.createMediaStreamDestination();an.connect(session.dest);
+    const tracks=session.dest.stream.getAudioTracks();
+    if(!tracks.length||!session.stream.getVideoTracks().length)throw Error('Missing tracks');
+    for(const track of tracks)session.stream.addTrack(track);
+    const ios=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+    const bitrate=Math.round(Math.min(ios?12e6:25e6,Math.max(ios?5e6:8e6,(ios?12e6:22e6)*c.width*c.height/(1179*2556))));
+    const types=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm',''];
+    for(const mime of types){
+      if(mime&&MediaRecorder.isTypeSupported&&!MediaRecorder.isTypeSupported(mime))continue;
+      try{session.rec=new MediaRecorder(session.stream,{...(mime?{mimeType:mime}:{}),videoBitsPerSecond:bitrate,audioBitsPerSecond:192000});break;}catch(e){}
+    }
+    if(!session.rec)throw Error('No encoder');
+    session.rec.ondataavailable=e=>{if(clipSession!==session||!e.data.size)return;session.chunks.push(e.data);session.bytes+=e.data.size;if(session.bytes>=256*1024*1024)stopClip();};
+    session.rec.onstop=()=>finishClip(session,false);
+    session.rec.onerror=()=>finishClip(session,true);
+    session.rec.start(1000);session.timer=setInterval(clipUI,500);clipUI();
+  }catch(e){finishClip(session,true);}
+}
+function downloadClip(file){
+  const a=document.createElement('a'),url=URL.createObjectURL(file);
+  a.href=url;a.download=file.name;a.target='_blank';a.rel='noopener';document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+  // Browser downloads cannot confirm successful saving: retain the clip.
+}
+function saveClip(){
+  const file=clipFile;if(!file||clipSharing)return;
+  try{
+    if(navigator.share&&navigator.canShare&&navigator.canShare({files:[file]})){
+      clipSharing=true;clipUI();
+      navigator.share({files:[file]}).then(()=>{if(clipFile===file)clipFile=null;},e=>{if(e.name!=='AbortError')clipNotice('Не удалось открыть меню сохранения. Повтори попытку.');}).finally(()=>{clipSharing=false;clipUI();});
+    }else downloadClip(file);
+  }catch(e){clipSharing=false;clipUI();clipNotice('Не удалось сохранить клип.');}
+}
+clipBtn.addEventListener('pointerdown',()=>{clipLong=false;if(clipFile&&!clipSharing)clipPress=setTimeout(()=>{clipLong=true;if(confirm('Удалить записанный клип?')){clipFile=null;clipUI();}},700);});
+for(const event of ['pointerup','pointerleave','pointercancel'])clipBtn.addEventListener(event,()=>clearTimeout(clipPress));
+clipBtn.addEventListener('contextmenu',e=>e.preventDefault());
+clipBtn.onclick=()=>{if(clipLong){clipLong=false;return;}if(clipFile)saveClip();else if(clipSession)stopClip();else startClip();};
+window.addEventListener('pagehide',stopClip);
+
 bindCombinedVisualRange();
 document.getElementById('refreshApp').onclick=()=>{
+  if(clipSession){stopClip();return;}
+  if(clipFile&&!confirm('Несохранённый клип будет потерян. Обновить?'))return;
   if(audio&&!audio.paused&&!confirm('Воспроизведение прервётся. Обновить?'))return;
   setting();
   const url=new URL(location.href);
@@ -5937,6 +6086,7 @@ for(const button of fxButtons){
   fxManual[key]=key==='3d'?emoji3D:emojiFX[key];
   const cycle=saved&&saved.effectCycles&&saved.effectCycles[key];
   if(validFXCycle(cycle))fxCycles[key]={on:cycle.on,off:cycle.off};
+  else if(key==='spikes'&&typeof saved?.effects?.spikes!=='boolean')fxCycles[key]={on:30,off:20};
 }
 emojiDepthMix=emoji3D?1:0;
 updateFXCycles(true);
