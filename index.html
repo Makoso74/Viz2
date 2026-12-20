@@ -6100,11 +6100,7 @@ function startClip(){
     const tracks=session.dest.stream.getAudioTracks();
     if(!tracks.length||!session.stream.getVideoTracks().length)throw Error('Missing tracks');
     for(const track of tracks)session.stream.addTrack(track);
-    const ios=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-    const preferred=Math.min(ios?12e6:25e6,Math.max(ios?5e6:8e6,(ios?12e6:22e6)*c.width*c.height/(1179*2556)));
-    const budget=Number.isFinite(session.expected)&&session.expected>0?CLIP_LIMIT*8*.75/session.expected-192000:preferred;
-    if(budget<250000)throw Error('Track exceeds safe recording budget');
-    const bitrate=Math.round(Math.min(preferred,budget));
+    const bitrate=1000000;
     const types=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm',''];
     for(const mime of types){
       if(mime&&MediaRecorder.isTypeSupported&&!MediaRecorder.isTypeSupported(mime))continue;
