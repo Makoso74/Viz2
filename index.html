@@ -575,7 +575,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   </form>
 </dialog>
 <dialog id="photoDialog" class="ui" style="color:white;border:1px solid #555;border-radius:12px;padding:16px">
-  <form method="dialog"><p>Фон</p><button type="button" id="photoBrightness">Яркость фото</button> <button type="button" id="photoClear">Очистить фото</button> <button>Закрыть</button></form>
+  <form method="dialog"><p>Фон</p><button type="button" id="photoBrightness">Яркость фото</button> <label for="photoOrder">Порядок </label><select id="photoOrder"><option value="random">Random</option><option value="sequence">Sequence</option></select> <button type="button" id="photoClear">Очистить фото</button> <button>Закрыть</button></form>
 </dialog>
 <dialog id="clipQualityDialog" class="ui" style="color:white;border:1px solid #555;border-radius:12px;padding:16px">
   <form method="dialog"><p>Разрешение видео</p><p id="clipQualityDuration"></p><div id="clipQualityOptions" style="display:grid;gap:8px"></div><button>Закрыть</button></form>
@@ -585,9 +585,13 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   'use strict';
   const clamp = (v, a, b) => Math.max(a, Math.min(b, Number.isFinite(v) ? v : a));
   const unit = v => clamp(v, 0, 1);
-  let backdrop = null, backdropPhotos = [], backdropBag = [], backdropIndex = -1;
+  let backdrop = null, backdropPhotos = [], backdropBag = [], backdropIndex = -1, backdropOrder = "random";
   function advanceBackdrop(){
     if(!backdropPhotos.length)return;
+    if(backdropOrder==="sequence"){
+      backdropIndex=(backdropIndex+1)%backdropPhotos.length;
+      backdrop=backdropPhotos[backdropIndex];return;
+    }
     if(!backdropBag.length){
       backdropBag=backdropPhotos.map((_,i)=>i);
       for(let i=backdropBag.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[backdropBag[i],backdropBag[j]]=[backdropBag[j],backdropBag[i]];}
@@ -1111,6 +1115,7 @@ function setting(){
         emojiContourThickness:rangeManual["range:contour"]??emojiContourThickness,
         dotAmplitude:rangeManual["range:amplitude"]??dotAmplitude,
         haloFlashStrength:rangeManual["range:flash"]??haloFlashStrength,
+        backdropOrder,
         backdropBrightness:rangeManual["range:photo"]??backdropBrightness,
         neonCount:rangeManual["range:neon2d"]??neonCount,
         neonSize:rangeManual["range:neonSize"]??neonSize,
@@ -5877,6 +5882,7 @@ try{
     emojiContourThickness=normalizeVisualRange(saved.emojiContourThickness,50,150);
     dotAmplitude=normalizeVisualRange(saved.dotAmplitude,0,200);
     haloFlashStrength=normalizeVisualRange(saved.haloFlashStrength,0,100);
+    backdropOrder=saved.backdropOrder==="sequence"?"sequence":"random";
     backdropBrightness=normalizeVisualRange(saved.backdropBrightness,0,100,25);
     neonCount=normalizeVisualRange(saved.neonCount,0,30,0,1);
     neonSize=normalizeVisualRange(saved.neonSize,50,200,100,1);
@@ -6240,7 +6246,7 @@ async function photoStorage(blobs){
 }
 function photoUI(message=''){
   backdropPick.textContent='Фон'+(backdropPhotos.length?' '+backdropPhotos.length:'');
-  backdropStatus.textContent=message;
+  backdropStatus.textContent=message;syncPhotoOrder();
   if(!playing||transportDirect)idle();
 }
 function persistPhotos(blobs,id){
@@ -6257,9 +6263,19 @@ async function chooseBackdrops(files,restore=false){
     if(!restore)persistPhotos(decoded.map(x=>x.blob),id);
   }catch(e){if(id===photoRevision)photoUI('Не удалось открыть фото');}
 }
+const photoOrder=document.getElementById('photoOrder');
+function syncPhotoOrder(){
+  photoOrder.value=backdropOrder;photoOrder.disabled=backdropPhotos.length<2;
+  document.getElementById('photoClear').disabled=!backdropPhotos.length;
+}
+photoOrder.onchange=()=>{
+  if(backdropPhotos.length<2){syncPhotoOrder();return;}
+  const next=photoOrder.value==='sequence'?'sequence':'random';
+  if(next!==backdropOrder){backdropOrder=next;backdropBag=[];setting();}
+};
 function openBackdropMenu(){
   const dialog=document.getElementById('photoDialog');
-  document.getElementById('photoClear').disabled=!backdropPhotos.length;
+  syncPhotoOrder();
   dialog.showModal();
 }
 document.getElementById('photoClear').onclick=()=>{
