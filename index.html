@@ -1127,13 +1127,25 @@ function setting(){
 var amp=1,ampSm=1,figScale=1,figScaleSm=1,energySm=0,bassSm=0,freqBuf=null;
 var quality=2,slowTime=0,fastTime=0;
 function adaptQuality(ms){
-if(ms>250||document.hidden){slowTime=fastTime=0;return}
+if(clipSession||ms>250||document.hidden){slowTime=fastTime=0;return}
 if(ms>21){slowTime+=ms;fastTime=0}else if(ms<18){fastTime+=ms;slowTime=Math.max(0,slowTime-ms)}else{slowTime=Math.max(0,slowTime-ms);fastTime=0}
 if(slowTime>2500&&quality>0){quality--;slowTime=fastTime=0;resize()}
 else if(fastTime>18000&&quality<2){quality++;slowTime=fastTime=0;resize()}
 }
 function lerp(a,b,t){return a+(b-a)*t}
-function resize(){var d=Math.min(devicePixelRatio||1,[1,1.5,2][quality]),r=c.getBoundingClientRect();if(r.width!==sparkViewportWidth||r.height!==sparkViewportHeight){sparkViewportWidth=r.width;sparkViewportHeight=r.height;resetFXSparks()}c.width=Math.max(1,r.width*d|0);c.height=Math.max(1,r.height*d|0);ctx.setTransform(d,0,0,d,0,0);if(!playing||transportDirect)idle()}
+function resize(){
+  const r=c.getBoundingClientRect(),w=Math.max(1,c.clientWidth),h=Math.max(1,c.clientHeight);
+  if(r.width!==sparkViewportWidth||r.height!==sparkViewportHeight){sparkViewportWidth=r.width;sparkViewportHeight=r.height;resetFXSparks()}
+  const fixed=clipSession?.dimensions,d=Math.min(devicePixelRatio||1,[1,1.5,2][quality]);
+  const bw=fixed?fixed.width:Math.max(1,r.width*d|0),bh=fixed?fixed.height:Math.max(1,r.height*d|0);
+  if(c.width!==bw)c.width=bw;if(c.height!==bh)c.height=bh;
+  if(fixed){
+    const k=Math.min(bw/w,bh/h);
+    ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#000';ctx.fillRect(0,0,bw,bh);
+    ctx.setTransform(k,0,0,k,(bw-w*k)/2,(bh-h*k)/2);
+  }else ctx.setTransform(d,0,0,d,0,0);
+  if(!playing||transportDirect)idle();
+}
 var emojiChoice=0;
 var emojiFrom = null, emojiTo = null, emojiStart = 0;
 var emojiN = 2400, emojiTau = Math.PI*2;
@@ -5849,7 +5861,6 @@ function loop(){
     contourHit:contourEnvelope(clock),
     spectrum:freqBuf,scale:figScaleSm,intensity:ampSm,backdropAlpha:backdropEnvelope,clock
   },true);
-  copyClipFrame(clock);
 }
 try{
   var saved=JSON.parse(
@@ -6041,15 +6052,6 @@ function openClipQuality(){
   }
   dialog.showModal();
 }
-// Copy the completed frame only; the original adaptive renderer remains unchanged.
-function copyClipFrame(clock){
-  const s=clipSession;if(!s||s.stopping||s.pausedAt!=null||!s.captureCtx)return;
-  if(clock-s.lastCopy<1000/s.profile.fps-2)return;
-  s.lastCopy=clock;
-  const w=s.capture.width,h=s.capture.height,k=Math.min(w/c.width,h/c.height),dw=c.width*k,dh=c.height*k;
-  s.captureCtx.fillStyle='#000';s.captureCtx.fillRect(0,0,w,h);
-  s.captureCtx.drawImage(c,(w-dw)/2,(h-dh)/2,dw,dh);
-}
 function clipElapsed(s){return Math.max(0,((s.pausedAt??performance.now())-s.started-s.pausedTotal)/1000);}
 var clipBtn=document.getElementById('recBtn');
 var clipSupported=typeof MediaRecorder!=='undefined'&&typeof c.captureStream==='function';
@@ -6067,7 +6069,6 @@ function releaseClip(session){
   if(session.stream)for(const track of session.stream.getTracks())track.stop();
   if(session.dest)for(const track of session.dest.stream.getTracks())track.stop();
   if(session.rec){session.rec.ondataavailable=session.rec.onstop=session.rec.onerror=null;}
-  if(session.capture){session.capture.width=session.capture.height=1;session.captureCtx=null;session.capture=null;}
   if(clipSession===session)clipSession=null;
 }
 function finishClip(session,failed){
@@ -6124,16 +6125,12 @@ function startClip(){
   clipSession=session;
   try{
     session.profile=clipProfiles.find(p=>p.id===clipQuality);
-    session.capture=document.createElement('canvas');
-    const aspect=c.width/Math.max(1,c.height),short=session.profile.id,long=Math.round(short*16/9/2)*2;
-    const maxW=aspect>=1?long:short,maxH=aspect>=1?short:long;
-    const scale=Math.min(maxW/c.width,maxH/c.height);
-    session.capture.width=Math.max(2,Math.round(c.width*scale/2)*2);
-    session.capture.height=Math.max(2,Math.round(c.height*scale/2)*2);
-    session.captureCtx=session.capture.getContext('2d',{alpha:false});
-    if(!session.captureCtx)throw Error('Capture canvas unavailable');
-    session.lastCopy=-Infinity;copyClipFrame(performance.now());
-    session.stream=session.capture.captureStream(session.profile.fps);
+    const w=Math.max(1,c.clientWidth),h=Math.max(1,c.clientHeight),short=session.profile.id,long=Math.round(short*16/9/2)*2;
+    const maxW=w>=h?long:short,maxH=w>=h?short:long;
+    const scale=Math.min(maxW/w,maxH/h);
+    session.dimensions={width:Math.max(2,Math.round(w*scale/2)*2),height:Math.max(2,Math.round(h*scale/2)*2)};
+    resize();
+    session.stream=c.captureStream(session.profile.fps);
     session.dest=ac.createMediaStreamDestination();an.connect(session.dest);
     const tracks=session.dest.stream.getAudioTracks();
     if(!tracks.length||!session.stream.getVideoTracks().length)throw Error('Missing tracks');
