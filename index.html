@@ -1124,14 +1124,13 @@ function setting(){
 var amp=1,ampSm=1,figScale=1,figScaleSm=1,energySm=0,bassSm=0,freqBuf=null;
 var quality=2,slowTime=0,fastTime=0;
 function adaptQuality(ms){
-if(clipSession){slowTime=fastTime=0;return}
 if(ms>250||document.hidden){slowTime=fastTime=0;return}
 if(ms>21){slowTime+=ms;fastTime=0}else if(ms<18){fastTime+=ms;slowTime=Math.max(0,slowTime-ms)}else{slowTime=Math.max(0,slowTime-ms);fastTime=0}
 if(slowTime>2500&&quality>0){quality--;slowTime=fastTime=0;resize()}
 else if(fastTime>18000&&quality<2){quality++;slowTime=fastTime=0;resize()}
 }
 function lerp(a,b,t){return a+(b-a)*t}
-function resize(){if(clipSession)return;var d=Math.min(devicePixelRatio||1,[1,1.5,2][quality]),r=c.getBoundingClientRect();if(r.width!==sparkViewportWidth||r.height!==sparkViewportHeight){sparkViewportWidth=r.width;sparkViewportHeight=r.height;resetFXSparks()}c.width=Math.max(1,r.width*d|0);c.height=Math.max(1,r.height*d|0);ctx.setTransform(d,0,0,d,0,0);if(!playing||transportDirect)idle()}
+function resize(){var d=Math.min(devicePixelRatio||1,[1,1.5,2][quality]),r=c.getBoundingClientRect();if(r.width!==sparkViewportWidth||r.height!==sparkViewportHeight){sparkViewportWidth=r.width;sparkViewportHeight=r.height;resetFXSparks()}c.width=Math.max(1,r.width*d|0);c.height=Math.max(1,r.height*d|0);ctx.setTransform(d,0,0,d,0,0);if(!playing||transportDirect)idle()}
 var emojiChoice=0;
 var emojiFrom = null, emojiTo = null, emojiStart = 0;
 var emojiN = 2400, emojiTau = Math.PI*2;
@@ -5776,7 +5775,7 @@ function showUI(){
 function bands(freq){var hz=ac.sampleRate/an.fftSize;function mean(lo,hi){var sum=0,n=0;for(var i=Math.max(1,Math.ceil(lo/hz));i<Math.min(freq.length,Math.ceil(hi/hz));i++){sum+=freq[i];n++}return sum/(Math.max(1,n)*255)}return{bass:mean(20,180),mid:mean(180,2500),high:mean(2500,10000)}}
 function idle(){
   updateFXCycles();
-  drawScene({ctx,w:clipSession?clipSession.width:c.clientWidth,h:clipSession?clipSession.height:c.clientHeight,scale:figScale,intensity:amp,clock:performance.now(),
+  drawScene({ctx,w:c.clientWidth,h:c.clientHeight,scale:figScale,intensity:amp,clock:performance.now(),
     emojiTime:audio&&Number.isFinite(audio.currentTime)?audio.currentTime:0},false);
   if(neonCount&&!document.hidden&&anim===null)anim=requestAnimationFrame(loop);
 }
@@ -5842,7 +5841,7 @@ function loop(){
     impactEnvelope(clock),admit
   );
   drawScene({
-    ctx,w:clipSession?clipSession.width:c.clientWidth,h:clipSession?clipSession.height:c.clientHeight,time:audio.currentTime,bass:bassSm,energy:energySm,
+    ctx,w:c.clientWidth,h:c.clientHeight,time:audio.currentTime,bass:bassSm,energy:energySm,
     hit:Math.max(impactEnvelope(clock),Math.max(0,1-(clock-lastBeat)/165)*.5),
     contourHit:contourEnvelope(clock),
     spectrum:freqBuf,scale:figScaleSm,intensity:ampSm,backdropAlpha:backdropEnvelope,clock
@@ -6022,7 +6021,8 @@ function bindCombinedVisualRange(){
 
 // Clip capture: existing canvas and analyser, no second playback or render loop.
 var clipSession=null,clipFile=null,clipSharing=false,clipPress=0,clipLong=false;
-const CLIP_LIMIT=256*1024*1024;
+const clipIOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const clipMbps=clipIOS?12e6:22e6;
 function clipElapsed(s){return Math.max(0,((s.pausedAt??performance.now())-s.started-s.pausedTotal)/1000);}
 var clipBtn=document.getElementById('recBtn');
 var clipSupported=typeof MediaRecorder!=='undefined'&&typeof c.captureStream==='function';
@@ -6092,7 +6092,7 @@ function startClip(){
   if(!playing||!audio||audio.paused||transportDirect||!an||!ac||ac.state!=='running'){
     clipNotice('Запусти музыку в режиме визуализации. В прямом режиме звука запись недоступна.');return;
   }
-  const session={width:c.clientWidth,height:c.clientHeight,node:an,audio,context:ac,chunks:[],started:performance.now(),pausedTotal:0,pausedAt:null,bytes:0,expected:audio.duration-audio.currentTime};
+  const session={node:an,audio,context:ac,chunks:[],started:performance.now(),pausedTotal:0,pausedAt:null,expected:audio.duration-audio.currentTime};
   clipSession=session;
   try{
     session.stream=c.captureStream(60);
@@ -6100,14 +6100,14 @@ function startClip(){
     const tracks=session.dest.stream.getAudioTracks();
     if(!tracks.length||!session.stream.getVideoTracks().length)throw Error('Missing tracks');
     for(const track of tracks)session.stream.addTrack(track);
-    const bitrate=1000000;
-    const types=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm',''];
+    const bitrate=Math.round(Math.min(clipIOS?12e6:25e6,Math.max(clipIOS?5e6:8e6,clipMbps*c.width*c.height/(1179*2556))));
+    const types=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm',''];
     for(const mime of types){
       if(mime&&MediaRecorder.isTypeSupported&&!MediaRecorder.isTypeSupported(mime))continue;
       try{session.rec=new MediaRecorder(session.stream,{...(mime?{mimeType:mime}:{}),videoBitsPerSecond:bitrate,audioBitsPerSecond:192000});break;}catch(e){}
     }
     if(!session.rec)throw Error('No encoder');
-    session.rec.ondataavailable=e=>{if(clipSession!==session||!e.data.size)return;session.chunks.push(e.data);session.bytes+=e.data.size;if(session.bytes>=CLIP_LIMIT)stopClip("Достигнут лимит памяти 256 МБ");};
+    session.rec.ondataavailable=e=>{if(clipSession!==session||!e.data.size)return;session.chunks.push(e.data);};
     session.rec.onstop=()=>finishClip(session,false);
     session.rec.onerror=()=>finishClip(session,true);
     session.rec.start(1000);session.started=performance.now();session.timer=setInterval(clipUI,500);clipUI();
