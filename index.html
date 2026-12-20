@@ -577,6 +577,9 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 <dialog id="photoDialog" class="ui" style="color:white;border:1px solid #555;border-radius:12px;padding:16px">
   <form method="dialog"><p>Фон</p><button type="button" id="photoBrightness">Яркость фото</button> <button type="button" id="photoClear">Очистить фото</button> <button>Закрыть</button></form>
 </dialog>
+<dialog id="clipQualityDialog" class="ui" style="color:white;border:1px solid #555;border-radius:12px;padding:16px">
+  <form method="dialog"><p>Разрешение видео</p><p id="clipQualityDuration"></p><div id="clipQualityOptions" style="display:grid;gap:8px"></div><button>Закрыть</button></form>
+</dialog>
 <script>
 (function () {
   'use strict';
@@ -1111,7 +1114,7 @@ function setting(){
         backdropBrightness:rangeManual["range:photo"]??backdropBrightness,
         neonCount:rangeManual["range:neon2d"]??neonCount,
         neonSize:rangeManual["range:neonSize"]??neonSize,
-        neonColor,arcColor,spikeColor,
+        neonColor,arcColor,spikeColor,clipQuality:typeof clipQuality==='number'?clipQuality:480,
         emoji3D:fxManual['3d'],
         emojiAuto,
         autoExcludedFigures:[...autoExcludedFigures],
@@ -5846,6 +5849,7 @@ function loop(){
     contourHit:contourEnvelope(clock),
     spectrum:freqBuf,scale:figScaleSm,intensity:ampSm,backdropAlpha:backdropEnvelope,clock
   },true);
+  copyClipFrame(clock);
 }
 try{
   var saved=JSON.parse(
@@ -6021,8 +6025,31 @@ function bindCombinedVisualRange(){
 
 // Clip capture: existing canvas and analyser, no second playback or render loop.
 var clipSession=null,clipFile=null,clipSharing=false,clipPress=0,clipLong=false;
-const clipIOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-const clipMbps=clipIOS?12e6:22e6;
+const clipProfiles=[{id:360,fps:30,rate:700000},{id:480,fps:30,rate:1000000},{id:720,fps:30,rate:2500000},{id:1080,fps:60,rate:6000000}];
+var clipQuality=clipProfiles.some(p=>p.id===saved?.clipQuality)?saved.clipQuality:480;
+const clipAudioRate=192000;
+function clipRemaining(){return audio&&Number.isFinite(audio.duration)&&audio.duration>0?Math.max(0,audio.duration-audio.currentTime):null;}
+function openClipQuality(){
+  if(clipSession||clipFile||clipSharing)return;
+  const remaining=clipRemaining(), dialog=document.getElementById('clipQualityDialog'), list=document.getElementById('clipQualityOptions');
+  document.getElementById('clipQualityDuration').textContent=remaining===null?'Объём за минуту':'Осталось '+fmt(remaining);
+  list.replaceChildren();
+  for(const p of clipProfiles){
+    const b=document.createElement('button');b.type='button';
+    b.textContent=(p.id===clipQuality?'✓ ':'')+p.id+'p · '+p.fps+' FPS · ≈ '+Math.round((p.rate+clipAudioRate)*(remaining??60)/8e6)+' МБ';
+    b.onclick=()=>{clipQuality=p.id;setting();clipUI();dialog.close();};list.append(b);
+  }
+  dialog.showModal();
+}
+// Copy the completed frame only; the original adaptive renderer remains unchanged.
+function copyClipFrame(clock){
+  const s=clipSession;if(!s||s.stopping||s.pausedAt!=null||!s.captureCtx)return;
+  if(clock-s.lastCopy<1000/s.profile.fps-2)return;
+  s.lastCopy=clock;
+  const w=s.capture.width,h=s.capture.height,k=Math.min(w/c.width,h/c.height),dw=c.width*k,dh=c.height*k;
+  s.captureCtx.fillStyle='#000';s.captureCtx.fillRect(0,0,w,h);
+  s.captureCtx.drawImage(c,(w-dw)/2,(h-dh)/2,dw,dh);
+}
 function clipElapsed(s){return Math.max(0,((s.pausedAt??performance.now())-s.started-s.pausedTotal)/1000);}
 var clipBtn=document.getElementById('recBtn');
 var clipSupported=typeof MediaRecorder!=='undefined'&&typeof c.captureStream==='function';
@@ -6030,8 +6057,8 @@ clipBtn.hidden=!clipSupported;
 function clipUI(){
   clipBtn.disabled=clipSharing||!!(clipSession&&clipSession.stopping);
   clipBtn.style.color=clipSession?'#ff5a5a':'';
-  clipBtn.textContent=clipSession?(clipSession.stopping?'…':(clipSession.pausedAt!=null?'Ⅱ ':'● ')+fmt(clipElapsed(clipSession))):(clipFile?'Сохранить':'Запись');
-  clipBtn.title=clipFile?'Сохранить клип (долгое нажатие — удалить)':'Записать клип';
+  clipBtn.textContent=clipSession?(clipSession.stopping?'…':(clipSession.pausedAt!=null?'Ⅱ ':'● ')+fmt(clipElapsed(clipSession))):(clipFile?'Сохранить':'Запись '+clipQuality+'p');
+  clipBtn.title=clipFile?'Сохранить клип (долгое нажатие — удалить)':'Записать клип (долгое нажатие — качество)';
 }
 function clipNotice(message){alert(message);}
 function releaseClip(session){
@@ -6040,6 +6067,7 @@ function releaseClip(session){
   if(session.stream)for(const track of session.stream.getTracks())track.stop();
   if(session.dest)for(const track of session.dest.stream.getTracks())track.stop();
   if(session.rec){session.rec.ondataavailable=session.rec.onstop=session.rec.onerror=null;}
+  if(session.capture){session.capture.width=session.capture.height=1;session.captureCtx=null;session.capture=null;}
   if(clipSession===session)clipSession=null;
 }
 function finishClip(session,failed){
@@ -6095,16 +6123,26 @@ function startClip(){
   const session={node:an,audio,context:ac,chunks:[],started:performance.now(),pausedTotal:0,pausedAt:null,expected:audio.duration-audio.currentTime};
   clipSession=session;
   try{
-    session.stream=c.captureStream(60);
+    session.profile=clipProfiles.find(p=>p.id===clipQuality);
+    session.capture=document.createElement('canvas');
+    const aspect=c.width/Math.max(1,c.height),short=session.profile.id,long=Math.round(short*16/9/2)*2;
+    const maxW=aspect>=1?long:short,maxH=aspect>=1?short:long;
+    const scale=Math.min(maxW/c.width,maxH/c.height);
+    session.capture.width=Math.max(2,Math.round(c.width*scale/2)*2);
+    session.capture.height=Math.max(2,Math.round(c.height*scale/2)*2);
+    session.captureCtx=session.capture.getContext('2d',{alpha:false});
+    if(!session.captureCtx)throw Error('Capture canvas unavailable');
+    session.lastCopy=-Infinity;copyClipFrame(performance.now());
+    session.stream=session.capture.captureStream(session.profile.fps);
     session.dest=ac.createMediaStreamDestination();an.connect(session.dest);
     const tracks=session.dest.stream.getAudioTracks();
     if(!tracks.length||!session.stream.getVideoTracks().length)throw Error('Missing tracks');
     for(const track of tracks)session.stream.addTrack(track);
-    const bitrate=Math.round(Math.min(clipIOS?12e6:25e6,Math.max(clipIOS?5e6:8e6,clipMbps*c.width*c.height/(1179*2556))));
+    const bitrate=session.profile.rate;
     const types=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm',''];
     for(const mime of types){
       if(mime&&MediaRecorder.isTypeSupported&&!MediaRecorder.isTypeSupported(mime))continue;
-      try{session.rec=new MediaRecorder(session.stream,{...(mime?{mimeType:mime}:{}),videoBitsPerSecond:bitrate,audioBitsPerSecond:192000});break;}catch(e){}
+      try{session.rec=new MediaRecorder(session.stream,{...(mime?{mimeType:mime}:{}),videoBitsPerSecond:bitrate,audioBitsPerSecond:clipAudioRate});break;}catch(e){}
     }
     if(!session.rec)throw Error('No encoder');
     session.rec.ondataavailable=e=>{if(clipSession!==session||!e.data.size)return;session.chunks.push(e.data);};
@@ -6128,12 +6166,13 @@ function saveClip(){
     }else downloadClip(file);
   }catch(e){clipSharing=false;clipUI();clipNotice('Не удалось сохранить клип.');}
 }
-clipBtn.addEventListener('pointerdown',()=>{clipLong=false;if(clipFile&&!clipSharing)clipPress=setTimeout(()=>{clipLong=true;if(confirm('Удалить записанный клип?')){clipFile=null;clipUI();}},700);});
+clipBtn.addEventListener('pointerdown',()=>{clipLong=false;if(!clipSession&&!clipSharing)clipPress=setTimeout(()=>{clipLong=true;if(clipFile){if(confirm('Удалить записанный клип?')){clipFile=null;clipUI();}}else openClipQuality();},700);});
 for(const event of ['pointerup','pointerleave','pointercancel'])clipBtn.addEventListener(event,()=>clearTimeout(clipPress));
 clipBtn.addEventListener('contextmenu',e=>e.preventDefault());
 clipBtn.onclick=()=>{if(clipLong){clipLong=false;return;}if(clipFile)saveClip();else if(clipSession)stopClip();else startClip();};
 window.addEventListener('pagehide',()=>stopClip('Страница закрывается'));
 
+clipUI();
 bindCombinedVisualRange();
 document.getElementById('refreshApp').onclick=()=>{
   if(clipSession){stopClip("Обновление страницы");return;}
