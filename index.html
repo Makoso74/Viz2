@@ -3411,6 +3411,32 @@ function skullParts(kind){
   }
   return parts;
 }
+// Standalone crown: open circular shell, attached finials and raised faceted jewels.
+// Background keeps its original vector; both central modes share these samples.
+let crownGeometry;
+function crownParts(){
+  if(crownGeometry)return crownGeometry;
+  const parts=[],peaks=7,base=.64,bandTop=.34;
+  const top=a=>-.78+.68*Math.pow(Math.abs(Math.sin(peaks*a/2)),1.35);
+  const radius=y=>.74+.20*Math.max(0,Math.min(1,(base-y)/1.42));
+  const point=(a,y,offset=0)=>{const r=radius(y)+offset;return [r*Math.sin(a),y,-r*.76*Math.cos(a)];};
+  const add=(weight,sample)=>parts.push({weight,sample,fn:t=>sample(t,.5,.5).slice(0,2)});
+  const angle=(t,u)=>emojiTau*((t*37+u*.027)%1);
+  add(.36,(t,u,v)=>{const a=angle(t,u),y=bandTop+(top(a)-bandTop)*v;return [...point(a,y,u<.16?-.045:0),.86+.42*u];});
+  add(.18,(t,u,v)=>{const a=angle(t,u),y=bandTop+(base-bandTop)*v;return [...point(a,y,u<.15?-.045:.012),.95+.38*u];});
+  for(const y of [bandTop,base])add(.075,(t,u,v)=>{const a=t*emojiTau,b=u*emojiTau;return [...point(a,y+.023*Math.sin(b),.018+.025*Math.cos(b)),1.40+.25*v];});
+  add(.11,(t,u,v)=>{const a=t*emojiTau,b=u*emojiTau;return [...point(a,top(a)+.016*Math.sin(b),.012+.021*Math.cos(b)),1.42+.28*v];});
+  for(let j=0;j<peaks;j++){
+    const a=j*emojiTau/peaks,[x,y,z]=point(a,top(a)),r=.083;
+    add(.023,(t,u,v)=>{const h=1-2*t,b=u*emojiTau,q=r*Math.sqrt(Math.max(0,1-h*h));return [x+q*Math.cos(b),y-r*.72+r*h,z+q*Math.sin(b),1.15+.52*v];});
+    const gy=.49,[gx,,gz]=point(a,gy,.035),w=j===0?.125:.092;
+    add(.021,(t,u,v)=>{const sector=Math.min(7,Math.floor(t*8)),f=t*8-sector,b=sector*emojiTau/8,c=b+emojiTau/8;
+      const dx=w*((1-f)*Math.cos(b)+f*Math.cos(c)),dy=w*((1-f)*Math.sin(b)+f*Math.sin(c));
+      const k=Math.sqrt(u),out=.018+.085*(1-k);
+      return [gx+dx*k*Math.cos(a)+out*Math.sin(a),gy+dy*k*1.15,gz+dx*k*Math.sin(a)-out*Math.cos(a),1.20+.50*(sector%2)+.18*v];});
+  }
+  return crownGeometry=parts;
+}
 function emojiShape(kind) {
   if(emojiShapes[kind])return emojiShapes[kind];
   if(isGeometry(kind))return emojiShapes[kind]=geometryShape(kind-6);
@@ -3454,6 +3480,7 @@ function emojiShape(kind) {
     path.fillArea={polygon:samples,minX:Math.min(...xs),maxX:Math.max(...xs),minY:Math.min(...ys),maxY:Math.max(...ys)};
   }
   neonEmojiCurves[kind]=paths;
+  if(kind===43)paths=crownParts();
   var total=paths.reduce(function(s,p){return s+p.weight;},0);
   // Each point carries its position and signed normal/tangent offset.
   var out=new Float32Array(emojiN*EMOJI_STRIDE);
@@ -3461,7 +3488,7 @@ function emojiShape(kind) {
     var u=(i+.5)/emojiN*total,j=0;
     while(j<paths.length-1 && u>=paths[j].weight)u-=paths[j++].weight;
     var fn=paths[j].fn,t=u/paths[j].weight;
-    var xy=paths[j].fillArea?emojiAreaPoint(paths[j],i):fn(t),lo=fn(Math.max(0,t-.001)),hi=fn(Math.min(1,t+.001));
+    var xy=kind===43?((p)=>[p[0],p[1]-.13*p[2]])(paths[j].sample(t,emojiHash(i+31001),emojiHash(i+32003))):paths[j].fillArea?emojiAreaPoint(paths[j],i):fn(t),lo=fn(Math.max(0,t-.001)),hi=fn(Math.min(1,t+.001));
     var dx=hi[0]-lo[0],dy=hi[1]-lo[1],len=Math.hypot(dx,dy);
     if(len<1e-7){dx=hi[0]-xy[0];dy=hi[1]-xy[1];len=Math.hypot(dx,dy);}
     if(len<1e-7){dx=xy[0]-lo[0];dy=xy[1]-lo[1];len=Math.hypot(dx,dy);}
@@ -3470,8 +3497,8 @@ function emojiShape(kind) {
     var n=emojiScatter[i*2],q=emojiScatter[i*2+1];
     var p=i*EMOJI_STRIDE;
     out[p]=xy[0];out[p+1]=xy[1];
-    out[p+2]=-dy*n+dx*q;
-    out[p+3]=dx*n+dy*q;
+    out[p+2]=(-dy*n+dx*q)*(kind===43?.30:1);
+    out[p+3]=(dx*n+dy*q)*(kind===43?.30:1);
     out[p+4]=t;
     out[p+5]=0;
   }
@@ -3647,7 +3674,7 @@ function spatialFront(part,x,y,rounded){
   return (part.relief?.[1]||0)-part.rz*Math.pow(Math.max(0,1-q),rounded?1/6:.5);
 }
 const spatialBodyParts={
-  36:[0],37:[0,1],38:[0,2,3],39:[0,1,2],41:[0],43:[0],
+  36:[0],37:[0,1],38:[0,2,3],39:[0,1,2],41:[0],
   44:[0,1,2,5,6],45:[0,1,2,5],46:[0,1,2],47:[0,1,2],48:[0,1,2,5],49:[0,1,2,5],50:[0,1,2],
   51:[0,1],52:[0,1],53:[0,1],54:[0],55:[0],56:[],57:[0],58:[0],59:[0],60:[0],61:[0],
   62:[0],63:[0],64:[0],65:[0],66:[0,2,6,7],67:[0],68:[0],69:[0,1,2,3,4],70:[0],71:[0,1],
@@ -3703,7 +3730,7 @@ function buildSpatialEmoji(kind,out){
   spatialMotionWeights[kind]=motion;
   const light=new Float32Array(emojiN);
   spatialLightWeights[kind]=light;
-  const curves=neonEmojiCurves[kind],defs=(kind===80||kind===40||kind===42||kind===81)?curves.map(()=>[]):extraEmojiPaths[kind-36];
+  const curves=kind===43?crownParts():neonEmojiCurves[kind],defs=(kind===43||kind===80||kind===40||kind===42||kind===81)?curves.map(()=>[]):extraEmojiPaths[kind-36];
   const bodies=new Set(spatialBodyParts[kind]);
   const face=[36,39,41,44,45,46,47,48,49,50,59,60,61,62,63,64,65,66,67,68].includes(kind);
   const parts=defs.map((d,j)=>{
@@ -4258,7 +4285,9 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   const wingAngle=motionGain*3.2*Math.sin(phaseTime*12);
   const lateralWave=Math.sin(phaseTime*10);
   const hasMotion=motionGain>0&&(spatialMotionFrom!==spatialMotionZero||spatialMotionTo!==spatialMotionZero);
-  const hasLight=depthMix>0&&(spatialLightFrom!==spatialLightNeutral||spatialLightTo!==spatialLightNeutral);
+  const crownLightMix=lerp(emojiFrom===emojiShapes[43]?1:0,emojiTo===emojiShapes[43]?1:0,f);
+  const lightMix=Math.max(depthMix,crownLightMix);
+  const hasLight=lightMix>0&&(spatialLightFrom!==spatialLightNeutral||spatialLightTo!==spatialLightNeutral);
   let spatialLightMax=1;
   const needsFit=(!Number.isFinite(metrics.fxPanelBottom)&&
     (
@@ -4414,7 +4443,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
       emojiRearShade[i]=
         rear*volumeMix;
     }
-    const light=hasLight?lerp(1,lerp(spatialLightFrom[i],spatialLightTo[i],f),depthMix):1;
+    const light=hasLight?lerp(1,lerp(spatialLightFrom[i],spatialLightTo[i],f),lightMix):1;
     // Preserve front-facing detail contrast without amplifying the rear shell.
     const detail=Math.max(0,light-1);
     spatialLightFrame[i]=light+detail*(1-emojiRearShade[i])*.20*hit;
