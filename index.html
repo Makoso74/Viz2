@@ -2135,7 +2135,7 @@ function particleCoreRGB(rgb){
   return rgb.split(',').map(v=>Math.round(Number(v)*.42+255*.58)).join(',');
 }
 
-function drawFXFlow(ctx,r,style,active,textMix=0){
+function drawFXFlow(ctx,r,style,active,textMix=0,depthMix=0){
   const kick=active
     ?fxUnit(fxKick)
     :0;
@@ -2199,7 +2199,7 @@ function drawFXFlow(ctx,r,style,active,textMix=0){
 
           const localSpread=
             spread*
-            (.72+.28*depth)*(1-.88*(i<textRimCount?textMix:0));
+            (.72+.28*depth)*(1-.88*textMix*lerp(i<textRimCount?1:0,i<textBackEnd?1:0,depthMix));
 
           for(let n=0;n<particles;n++){
             // Preserve both inner and outer particles
@@ -2249,7 +2249,7 @@ function drawFXFlow(ctx,r,style,active,textMix=0){
             (.76-.20*kick)*
             density*
             shade,
-            (i<textRimCount?textMix:0)*Math.max(.48,r*.0038)
+            textMix*lerp(i<textRimCount?1:0,i<textFrontCount?1:i<textBackEnd?.72:0,depthMix)*Math.max(.48,r*.0038)
           );
 
           ctx.moveTo(x+rr,y);
@@ -2308,7 +2308,7 @@ function drawFXSpikes(ctx,r,active,style){
     }
   }
 }
-function drawFXAttached(ctx,r,active,panelOpen,textMix=0){
+function drawFXAttached(ctx,r,active,panelOpen,textMix=0,depthMix=0){
   if(
     !emojiFX.flow&&
     !emojiFX.arcs&&
@@ -2337,7 +2337,7 @@ function drawFXAttached(ctx,r,active,panelOpen,textMix=0){
     // FLOW: projected micro-particle clouds.
     if(emojiFX.flow){
       drawFXFlow(
-        ctx,r,style,active,textMix
+        ctx,r,style,active,textMix,depthMix
       );
     }
 
@@ -3489,7 +3489,7 @@ function crownParts(){
   return crownGeometry=parts;
 }
 const TEXT_KIND=82;
-const textFrontCount=Math.round(emojiN*.55),textRimCount=Math.round(emojiN*.70);
+const textFrontCount=Math.round(emojiN*.45),textWallEnd=Math.round(emojiN*.80),textBackEnd=Math.round(emojiN*.90),textRimCount=Math.round(emojiN*.70);
 const textSegments=typeof Intl.Segmenter==='function'?new Intl.Segmenter(undefined,{granularity:'grapheme'}):null;
 function textLength(value){return textSegments?Array.from(textSegments.segment(value)).length:Array.from(value).length;}
 function validFigureText(value){return typeof value==='string'&&value.trim()&&textLength(value)<=10&&!/[\r\n\t]/.test(value);}
@@ -3521,18 +3521,24 @@ function makeTextGeometry(text,font){
     const [x,y]=xy(side?edge[Math.floor((i+.5)*edge.length/textRimCount)]:area[Math.floor(emojiHash(i+71201)*area.length)]);
     flat[p]=x;flat[p+1]=y;flat[p+2]=emojiScatter[i*2]*.16;flat[p+3]=emojiScatter[i*2+1]*.16;flat[p+4]=(x+1.6)/3.2;
     volume.set(flat.subarray(p,p+EMOJI_STRIDE),p);
-    const depth=(b-t+1)*scale*.20;
-    const wall=i>=textFrontCount&&side,back=i>=Math.round(emojiN*.90);
-    const frontRim=i<textFrontCount;
-    const [vx,vy]=frontRim?xy(edge[Math.floor((i+.5)*edge.length/textFrontCount)]):wall?xy(edge[Math.floor((i-textFrontCount+.5)*edge.length/(textRimCount-textFrontCount))]):[x,y];
+    const depth=(b-t+1)*scale*.28;
+    const frontRim=i<textFrontCount,wall=i>=textFrontCount&&i<textWallEnd,back=i>=textWallEnd&&i<textBackEnd;
+    const start=frontRim?0:wall?textFrontCount:textWallEnd;
+    const count=frontRim?textFrontCount:wall?textWallEnd-textFrontCount:textBackEnd-textWallEnd;
+    const q=i-start;
+    const [vx,vy]=frontRim||wall||back?xy(edge[Math.floor((q+.5)*edge.length/count)]):xy(area[Math.floor(emojiHash(i+71201)*area.length)]);
     if(frontRim)rim.push(i);
     volume[p]=vx;volume[p+1]=vy;volume[p+4]=(vx+1.6)/3.2;
-    volume[p+5]=wall?(emojiHash(i+71203)*2-1)*depth:back?depth:-depth;
-    light[i]=wall?.62+.22*emojiHash(i+71204):back?.45:1;
+    volume[p+5]=wall?((q%11+.5)/11*2-1)*depth:back?depth:-depth;
+    light[i]=wall?1.05+.30*emojiHash(i+71204):back?.78:frontRim?1.12:.75;
   }
-  const contour=new Uint16Array(contourReserve);
-  for(let j=0;j<contourReserve;j++)contour[j]=rim[Math.floor(((j*719)%contourReserve)*rim.length/contourReserve)];
-  return {flat,volume,light,path,contour,extent:Math.max((r-l)*scale,(b-t)*scale)/2};
+  const contour=new Uint16Array(contourReserve),volumeContour=new Uint16Array(contourReserve);
+  for(let j=0;j<contourReserve;j++){
+    const k=(j*719)%contourReserve;
+    contour[j]=Math.floor(k*Math.round(emojiN*.55)/contourReserve);
+    volumeContour[j]=k%4===0?textWallEnd+Math.floor((k/4)*(textBackEnd-textWallEnd)/(contourReserve/4)):rim[Math.floor(k*rim.length/contourReserve)];
+  }
+  return {flat,volume,light,path,contour,volumeContour,extent:Math.max((r-l)*scale,(b-t)*scale)/2};
 }
 function getTextGeometry(){return textGeometry||(textGeometry=makeTextGeometry(figureText,figureFont));}
 function emojiShape(kind) {
@@ -4347,7 +4353,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
 
     const ax=lerp(lerp(oldAX,emojiAX,faceMix),0,textMix);
 
-    const ay=lerp(lerp(oldAY,emojiAY,faceMix),(.524*Math.sin(phaseTime*.48))*depthMix,textMix);
+    const ay=lerp(lerp(oldAY,emojiAY,faceMix),(.611*Math.sin(phaseTime*.48))*depthMix,textMix);
 
     ca=Math.cos(ax);
     sa=Math.sin(ax);
@@ -4465,7 +4471,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
     if(spectralScale>0){
       spread+=spectralScale*emojiBandAt((y-minY)*yScale-1)*(.025+.225*edge);
     }
-    const textAnchor=i<textRimCount?textMix:0;
+    const textAnchor=textMix*lerp(i<textRimCount?1:0,i<textBackEnd?1:0,depthMix);
     spread*=1-.90*textAnchor;
     let motionZ=0;
     if(hasMotion){
@@ -4673,9 +4679,9 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   }
 
   drawFXChroma(ctx,r,size);
-  const textRim=textMix===1?getTextGeometry().contour:null;
+  const textRim=textMix===1?(depthMix>.5?getTextGeometry().volumeContour:getTextGeometry().contour):null;
   prepareContour(r,playing?fxUnit(metrics.bass||0):0,textRim);
-  drawFXAttached(ctx,r,playing,Number.isFinite(metrics.fxPanelBottom),textMix);
+  drawFXAttached(ctx,r,playing,Number.isFinite(metrics.fxPanelBottom),textMix,depthMix);
 
   if(emojiFX.flow)return;
 
@@ -4702,12 +4708,12 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
         var depth=emojiDepth[i];
 
         // Stable luminous accents inside the dense contour.
-        const anchor=i<textRimCount?textMix:0;
+        const anchor=textMix*lerp(i<textRimCount?1:0,i<textFrontCount?1:i<textBackEnd?.72:0,depthMix);
         var nucleus=depth<=.16&&i%5===0;
 
         if(layer===0&&depth>.38)continue;
 
-        if(layer===2&&anchor<.99&&!nucleus&&depth>.14&&
+        if(layer===2&&anchor<lerp(.99,.70,textMix*depthMix)&&!nucleus&&depth>.14&&
           !(depth>.55&&i%4===0))continue;
 
         var x=emojiXY[i*2];
