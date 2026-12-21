@@ -575,7 +575,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   </form>
 </dialog>
 <dialog id="photoDialog" class="ui" style="color:white;border:1px solid #555;border-radius:12px;padding:16px">
-  <form method="dialog"><p>Фон</p><button type="button" id="photoBrightness">Яркость фото</button> <label for="photoOrder">Порядок </label><select id="photoOrder"><option value="random">Random</option><option value="sequence">Sequence</option></select> <button type="button" id="photoClear">Очистить фото</button> <button>Закрыть</button></form>
+  <form method="dialog"><p>Фон</p><button type="button" id="photoBrightness">Яркость фото</button> <label for="photoOrder">Порядок </label><select id="photoOrder"><option value="random">Random</option><option value="sequence">Sequence</option></select> <label for="photoFlash">Вспышки </label><select id="photoFlash"><option value="single">Single</option><option value="multi">Multi</option></select> <button type="button" id="photoClear">Очистить фото</button> <button>Закрыть</button></form>
 </dialog>
 <dialog id="clipQualityDialog" class="ui" style="color:white;border:1px solid #555;border-radius:12px;padding:16px">
   <form method="dialog"><p>Разрешение видео</p><p id="clipQualityDuration"></p><div id="clipQualityOptions" style="display:grid;gap:8px"></div><button>Закрыть</button></form>
@@ -585,7 +585,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   'use strict';
   const clamp = (v, a, b) => Math.max(a, Math.min(b, Number.isFinite(v) ? v : a));
   const unit = v => clamp(v, 0, 1);
-  let backdrop = null, backdropPhotos = [], backdropBag = [], backdropIndex = -1, backdropOrder = "random";
+  let backdrop = null, backdropPhotos = [], backdropBag = [], backdropIndex = -1, backdropOrder = "random", backdropFlash = "single";
   function advanceBackdrop(){
     if(!backdropPhotos.length)return;
     if(backdropOrder==="sequence"){
@@ -600,7 +600,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
     backdropIndex=backdropBag.shift();backdrop=backdropPhotos[backdropIndex];
   }
   function installBackdrops(photos){
-    backdropPhotos=photos;backdropBag=[];backdropIndex=-1;backdrop=null;
+    backdropPhotos=photos;backdropBag=[];backdropIndex=-1;backdrop=null;resetBackdrop();
   }
   async function decodeBackdrop(blob,normalize){
     if(!(blob instanceof Blob)||!/^image\/(png|jpeg|webp|gif|avif)$/i.test(blob.type))throw Error('Формат фото');
@@ -910,10 +910,11 @@ function readAudioAdmission(clock){
   let sum=0;for(let i=0;i<audioWave.length;i++)sum+=audioWave[i]*audioWave[i];
   return admitAudioRms(Math.sqrt(sum/audioWave.length),clock);
 }
-var backdropArmed=true, backdropReleaseAt=null, backdropPulseAt=null, backdropPulsePeak=0;
+var backdropArmed=true, backdropReleaseAt=null, backdropPulseAt=null, backdropPulsePeak=0, backdropLastHit=-Infinity;
+const PHOTO_SERIES_GAP=250, PHOTO_MIN_GAP=140;
 function resetBackdrop(){
   backdropEnvelope=0;backdropArmed=true;backdropReleaseAt=null;
-  backdropPulseAt=null;backdropPulsePeak=0;
+  backdropPulseAt=null;backdropPulsePeak=0;backdropLastHit=-Infinity;
 }
 function readBackdropSpectrum(){
   an.getFloatFrequencyData(backdropSpectrum);
@@ -967,11 +968,15 @@ function updateBackdrop(clock,admit){
     }
   }
 
-  if(admit&&backdropArmed&&target>=.28){
+  // Reuse the existing impact detector for rapid retriggers; keep the photo bass gate.
+  const multi=backdropFlash==="multi", gap=now-backdropLastHit;
+  const repeat=multi&&lastImpact===now&&gap>=PHOTO_MIN_GAP;
+  if(admit&&target>=.28&&(backdropArmed||repeat)&&(!multi||gap>=PHOTO_MIN_GAP)){
     backdropArmed=false;
     backdropReleaseAt=null;
     backdropPulseAt=now;
-    if(backdropBrightness>0)advanceBackdrop();
+    if(backdropBrightness>0&&(!multi||gap>PHOTO_SERIES_GAP||!backdrop))advanceBackdrop();
+    backdropLastHit=now;
     backdropPulsePeak=.48+.37*target;
   }
 
@@ -1115,7 +1120,7 @@ function setting(){
         emojiContourThickness:rangeManual["range:contour"]??emojiContourThickness,
         dotAmplitude:rangeManual["range:amplitude"]??dotAmplitude,
         haloFlashStrength:rangeManual["range:flash"]??haloFlashStrength,
-        backdropOrder,
+        backdropOrder,backdropFlash,
         backdropBrightness:rangeManual["range:photo"]??backdropBrightness,
         neonCount:rangeManual["range:neon2d"]??neonCount,
         neonSize:rangeManual["range:neonSize"]??neonSize,
@@ -5832,8 +5837,8 @@ function loop(){
   readBackdropSpectrum();
   if(!admit)freqBuf.fill(0);
   updateEmojiBands(freqBuf,ac.sampleRate/an.fftSize,Math.max(0,Math.min(250,elapsed)));
-  updateBackdrop(clock,admit);
   detectImpact(clock,elapsed,admit);
+  updateBackdrop(clock,admit);
   const bd=bands(freqBuf);
   if(!prevSpec)prevSpec=new Uint8Array(freqBuf);
   let flux=0;
@@ -5883,6 +5888,7 @@ try{
     dotAmplitude=normalizeVisualRange(saved.dotAmplitude,0,200);
     haloFlashStrength=normalizeVisualRange(saved.haloFlashStrength,0,100);
     backdropOrder=saved.backdropOrder==="sequence"?"sequence":"random";
+    backdropFlash=saved.backdropFlash==="multi"?"multi":"single";
     backdropBrightness=normalizeVisualRange(saved.backdropBrightness,0,100,25);
     neonCount=normalizeVisualRange(saved.neonCount,0,30,0,1);
     neonSize=normalizeVisualRange(saved.neonSize,50,200,100,1);
@@ -6263,8 +6269,13 @@ async function chooseBackdrops(files,restore=false){
     if(!restore)persistPhotos(decoded.map(x=>x.blob),id);
   }catch(e){if(id===photoRevision)photoUI('Не удалось открыть фото');}
 }
-const photoOrder=document.getElementById('photoOrder');
+const photoOrder=document.getElementById('photoOrder'), photoFlash=document.getElementById('photoFlash');
+photoFlash.onchange=()=>{
+  const next=photoFlash.value==='multi'?'multi':'single';
+  if(next!==backdropFlash){backdropFlash=next;backdropLastHit=-Infinity;setting();}
+};
 function syncPhotoOrder(){
+  photoFlash.value=backdropFlash;
   photoOrder.value=backdropOrder;photoOrder.disabled=backdropPhotos.length<2;
   document.getElementById('photoClear').disabled=!backdropPhotos.length;
 }
