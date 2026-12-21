@@ -6368,7 +6368,14 @@ window.addEventListener('resize',function(){updateFXPanelBounds();resize();});
 var sectionPrevious=null,sectionPulseTime=null;
 let sectionFile=null,sectionKey=null,sectionWave=null,sectionRows=[],sectionPhotoIds=[],sectionAnalysis=null;
 let sectionDraft=null,sectionEdit=-1,sectionPos=0,sectionDrag=null,sectionPreview=null;
-const sectionGap=.34, sectionWindow=8;
+const sectionGap=.15, sectionWindow=8;
+// Wall-clock guard survives seeks, loops and pause/resume; only manual photo pulses use it.
+const sectionStrongGap=334, sectionSoftPeak=.035;
+let sectionLastStrong=-Infinity;
+function sectionPhotoPeak(clock){
+  if(clock-sectionLastStrong<sectionStrongGap)return sectionSoftPeak;
+  sectionLastStrong=clock;return .85;
+}
 const sectionDialog=document.createElement('dialog');
 sectionDialog.className='ui';sectionDialog.style.cssText='color:white;width:min(92vw,680px);max-height:85vh;overflow:auto;border:1px solid #555;border-radius:12px;padding:12px';
 sectionDialog.innerHTML=`<div>Вспышки по участкам <button id="secClose">Закрыть</button></div><p id="secStatus"></p><canvas id="secOverview" style="width:100%;height:54px;touch-action:none"></canvas><div id="secTime" style="text-align:center;font-family:monospace"></div><canvas id="secDetail" style="width:100%;height:90px;touch-action:none"></canvas><div><button id="secStart">Начало</button> <button id="secEnd">Конец</button> <button id="secNew">Новый</button></div><p id="secBounds"></p><div id="secPhotos" style="display:flex;gap:5px;flex-wrap:wrap"></div><label>Вспышек <input id="secCount" type="number" min="1" max="500" value="3" style="width:65px"></label> <button id="secGenerate">Расставить</button> <button id="secPlay">Прослушать ↻</button> <button id="secSave">Сохранить</button><div id="secList"></div>`;
@@ -6436,7 +6443,7 @@ sec('Generate').onclick=sectionGenerate;sec('New').onclick=()=>{sectionNew();sec
 for(const [name,key] of [['Start','start'],['End','end']])sec(name).onclick=()=>{if(!sectionDraft)return;sectionDraft[key]=sectionPos;sectionDraft.marks=[];sectionRender();};
 sec('Save').onclick=async()=>{const d=sectionDraft,n=Number(sec('Count').value);if(!sectionKey||!d||!sectionPhotoIds.includes(d.photo)||d.end<=d.start||d.marks.length!==n||!n||d.marks.some((t,i)=>t<d.start||t>=d.end||(i&&t-d.marks[i-1]<sectionGap-1e-6))||sectionRows.some((r,i)=>i!==sectionEdit&&d.start<r.end&&d.end>r.start)){secStatus('Проверьте границы, фото, метки и перекрытия');return;}const rows=[...sectionRows.filter((_,i)=>i!==sectionEdit),structuredClone(d)].sort((a,b)=>a.start-b.start);try{await sectionStore(rows);sectionRows=rows;sectionEdit=rows.findIndex(r=>r.start===d.start);secStatus('Сохранено');sectionList();sectionRender();}catch(e){secStatus('Не удалось сохранить');}};
 sec('Overview').onpointerdown=e=>{const r=e.currentTarget.getBoundingClientRect();sectionSeek((e.clientX-r.left)/r.width*secDuration());};
-sec('Detail').onpointerdown=e=>{if(!sectionDraft)return;const cv=e.currentTarget,r=cv.getBoundingClientRect(),t=sectionPos+(e.clientX-r.left-r.width/2)*sectionWindow/r.width;const i=sectionDraft.marks.findIndex(m=>Math.abs(m-t)<sectionWindow*10/r.width);sectionDrag={x:e.clientX,pos:sectionPos,i,mark:sectionDraft.marks[i],was:playing};if(playing)pa.onclick();cv.setPointerCapture(e.pointerId);};
+sec('Detail').onpointerdown=e=>{if(!sectionDraft)return;const cv=e.currentTarget,r=cv.getBoundingClientRect(),t=sectionPos+(e.clientX-r.left-r.width/2)*sectionWindow/r.width;let i=-1,dist=sectionWindow*10/r.width;sectionDraft.marks.forEach((m,j)=>{const d=Math.abs(m-t);if(d<dist){dist=d;i=j;}});sectionDrag={x:e.clientX,pos:sectionPos,i,mark:sectionDraft.marks[i],was:playing};if(playing)pa.onclick();cv.setPointerCapture(e.pointerId);};
 sec('Detail').onpointermove=e=>{if(!sectionDrag)return;const g=sectionDrag,delta=(e.clientX-g.x)*sectionWindow/e.currentTarget.clientWidth;if(g.i<0)sectionPos=secClamp(g.pos-delta);else{const d=sectionDraft,i=g.i;d.marks[i]=Math.max(i?d.marks[i-1]+sectionGap:d.start,Math.min(i+1<d.marks.length?d.marks[i+1]-sectionGap:d.end-.0001,g.mark+delta));}sectionRender();};
 async function sectionResume(trusted){
   const preview=sectionPreview;
@@ -6473,7 +6480,10 @@ function updateSectionSchedule(clock){
     if(prev===null||t<prev||r.end<=prev||r.start>t)continue;
     for(const mark of r.marks)if(mark>=r.start&&mark<r.end&&mark>prev&&mark<=t&&mark>latest){latest=mark;photo=idx;}
   }
-  if(photo>=0){backdrop=backdropPhotos[photo];sectionPulseTime=t;triggerPhotoPulse(clock,.85);}
+  if(photo>=0){
+    const peak=sectionPhotoPeak(clock);
+    backdrop=backdropPhotos[photo];sectionPulseTime=t;triggerPhotoPulse(clock,peak);
+  }
   // Preserve a manual pulse across the section boundary; never queue missed frames.
   return inside||!!sectionPreview||sectionPulseTime!==null;
 }
