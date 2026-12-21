@@ -2165,14 +2165,18 @@ function drawFXFlow(ctx,r,style,active,textMix=0,depthMix=0){
         ?(pass===1?fxRainbowCore:fxRainbow)[k%FX_COLORS]
         :(pass===1?emojiFlowCoreColors:emojiFlowColors)[k];
       ctx.fillStyle='rgba('+rgb+','+alpha+')';
-      for(let shellPass=0;shellPass<(contourActive>0?2:1);shellPass++){
+      const edgeRGB=textEdgeRGBActive(textMix);
+      for(let paintPass=0;paintPass<(edgeRGB?2:1);paintPass++){
+      for(let shellPass=0;shellPass<(!paintPass&&contourActive>0?2:1);shellPass++){
       ctx.save();
       if(shellPass){ctx.globalCompositeOperation="lighter";ctx.globalAlpha*=.45+.55*contourBass;ctx.fillStyle=contourPaint(rgb,alpha,textMix);}
+      if(!shellPass)ctx.fillStyle='rgba('+(paintPass?textContourRGB:rgb)+','+alpha+')';
       ctx.beginPath();
       for(let j=shellPass?count:0;j<(shellPass?count+Math.ceil(contourActive):count);j++){
         const shell=j-count;
         const i=shell<0?emojiBins[k*emojiN+j]:contourSources[shell];
         if(shell>=0&&(emojiPointColorBin[i]!==k||contourWeight[shell]<.30))continue;
+        if(shell<0&&edgeRGB&&isTextEdgePoint(i,depthMix)!==Boolean(paintPass))continue;
 
         const depth=emojiDepth[i];
 
@@ -2264,6 +2268,7 @@ function drawFXFlow(ctx,r,style,active,textMix=0,depthMix=0){
       ctx.fill();
       if(shellPass&&contourBass>.01){ctx.globalAlpha*=contourBass;ctx.fill();}
       ctx.restore();
+      }
       }
     }
   }
@@ -3495,6 +3500,8 @@ function textLength(value){return textSegments?Array.from(textSegments.segment(v
 function validFigureText(value){return typeof value==='string'&&value.trim()&&textLength(value)<=10&&!/[\r\n\t]/.test(value);}
 let figureText='NEON DRIVE',figureFont='bold',textContourMode='auto',textContourColor='#ffffff',textContourRGB='255,255,255';
 function setTextContourColor(value){const color=normalizeColor(value);if(color){textContourColor=color;textContourRGB=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)).join(',');}}
+function textEdgeRGBActive(textMix){return textMix===1&&textContourMode==='rgb';}
+function isTextEdgePoint(i,depthMix){return i<(depthMix>.5?textBackEnd:textRimCount);}
 function contourPaint(rgb,alpha,textMix){return 'rgba('+(textMix===1&&textContourMode==='rgb'?textContourRGB:rgb)+','+alpha+')';}
 try{const saved=JSON.parse(localStorage.getItem('viz2.text.v1'));if(validFigureText(saved?.text))figureText=saved.text;if(['normal','bold','italic'].includes(saved?.font))figureFont=saved.font;if(saved?.contourMode==='rgb')textContourMode='rgb';setTextContourColor(saved?.contourColor);}catch(e){}
 let textGeometry=null;
@@ -4699,14 +4706,18 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
         :(layer===2?emojiFlowCoreColors:emojiFlowColors)[k];
       ctx.fillStyle='rgba('+rgb+','+opacity+')';
       const baseCount=emojiCounts[k];
-      for(let shellPass=0;shellPass<(contourActive>0?2:1);shellPass++){
+      const edgeRGB=textEdgeRGBActive(textMix);
+      for(let paintPass=0;paintPass<(edgeRGB?2:1);paintPass++){
+      for(let shellPass=0;shellPass<(!paintPass&&contourActive>0?2:1);shellPass++){
       ctx.save();
       if(shellPass){ctx.globalCompositeOperation="lighter";ctx.globalAlpha*=.45+.55*contourBass;ctx.fillStyle=contourPaint(rgb,opacity,textMix);}
+      if(!shellPass)ctx.fillStyle='rgba('+(paintPass?textContourRGB:rgb)+','+opacity+')';
       ctx.beginPath();
       for(var j=shellPass?baseCount:0;j<(shellPass?baseCount+Math.ceil(contourActive):baseCount);j++){
         const shell=j-baseCount;
         var i=shell<0?emojiBins[k*emojiN+j]:contourSources[shell];
         if(shell>=0&&(emojiPointColorBin[i]!==k||contourWeight[shell]<.30))continue;
+        if(shell<0&&edgeRGB&&isTextEdgePoint(i,depthMix)!==Boolean(paintPass))continue;
         var depth=emojiDepth[i];
 
         // Stable luminous accents inside the dense contour.
@@ -4787,6 +4798,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
       ctx.fill();
       if(shellPass&&contourBass>.01){ctx.globalAlpha*=contourBass;ctx.fill();}
       ctx.restore();
+      }
       }
     }
   }
