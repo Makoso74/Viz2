@@ -5339,6 +5339,7 @@ function makeTransportAudio(serial,position){
     if(pending!==null){try{current.currentTime=Number.isFinite(current.duration)?Math.min(pending,current.duration):pending;pending=null}catch(e){}}
     du.textContent=fmt(current.duration);pr.max=Number.isFinite(current.duration)&&current.duration>0?current.duration:100;
     if(mediaState==='loading')mediaState='ready';syncControls();
+    if(sectionFile&&secDuration()>0&&!sectionRestore)restoreSections().catch(()=>{if(serial===loadSerial)photoUI('Разметка: не удалось восстановить');});
   }
   current.onloadedmetadata=current.oncanplay=markReady;
   current.onseeking=()=>{if(audio===current)resetBackdrop();};
@@ -6366,7 +6367,7 @@ refreshFXPanelBounds();
 window.addEventListener('resize',function(){updateFXPanelBounds();resize();});
 // Section flash editor: one transport, one pulse renderer, track-time marks.
 var sectionPrevious=null,sectionPulseTime=null;
-let sectionFile=null,sectionKey=null,sectionWave=null,sectionRows=[],sectionPhotoIds=[],sectionAnalysis=null;
+let sectionFile=null,sectionKey=null,sectionWave=null,sectionRows=[],sectionPhotoIds=[],sectionAnalysis=null,sectionRestore=null,sectionBusy=false;
 let sectionDraft=null,sectionEdit=-1,sectionPos=0,sectionDrag=null,sectionPreview=null;
 const sectionGap=.15, sectionWindow=8;
 // Wall-clock guard survives seeks, loops and pause/resume; only manual photo pulses use it.
@@ -6378,15 +6379,15 @@ function sectionPhotoPeak(clock){
 }
 const sectionDialog=document.createElement('dialog');
 sectionDialog.className='ui';sectionDialog.style.cssText='color:white;width:min(92vw,680px);max-height:85vh;overflow:auto;border:1px solid #555;border-radius:12px;padding:12px';
-sectionDialog.innerHTML=`<div>Вспышки по участкам <button id="secClose">Закрыть</button></div><p id="secStatus"></p><canvas id="secOverview" style="width:100%;height:54px;touch-action:none"></canvas><div id="secTime" style="text-align:center;font-family:monospace"></div><canvas id="secDetail" style="width:100%;height:90px;touch-action:none"></canvas><div><button id="secStart">Начало</button> <button id="secEnd">Конец</button> <button id="secNew">Новый</button></div><p id="secBounds"></p><div id="secPhotos" style="display:flex;gap:5px;flex-wrap:wrap"></div><label>Вспышек <input id="secCount" type="number" min="1" max="500" value="3" style="width:65px"></label> <button id="secGenerate">Расставить</button> <button id="secPlay">Прослушать ↻</button> <button id="secSave">Сохранить</button><div id="secList"></div>`;
+sectionDialog.innerHTML=`<div>Вспышки по участкам <button id="secClose">Закрыть</button></div><p id="secStatus"></p><canvas id="secOverview" style="width:100%;height:76px;touch-action:none"></canvas><div id="secTime" style="text-align:center;font-family:monospace"></div><canvas id="secDetail" style="width:100%;height:110px;touch-action:none"></canvas><div><button id="secStart">Начало</button> <button id="secEnd">Конец</button> <button id="secNew">Новый</button></div><p id="secBounds"></p><div id="secPhotos" style="display:flex;gap:5px;flex-wrap:wrap"></div><label>Вспышек <input id="secCount" type="number" min="1" max="500" value="3" style="width:65px"></label> <button id="secGenerate">Расставить</button> <button id="secPlay">Прослушать ↻</button> <button id="secSave">Сохранить</button><div id="secList"></div><button id="secReset">Сброс</button>`;
 document.body.append(sectionDialog);
 const sec=id=>sectionDialog.querySelector('#sec'+id);
 const secStatus=t=>sec('Status').textContent=t;
 const secDuration=()=>Number.isFinite(audio?.duration)?audio.duration:0;
 const secClamp=t=>Math.max(0,Math.min(secDuration(),t));
 async function sectionHash(blob){const bytes=await blob.arrayBuffer();if(!crypto.subtle)throw Error('SHA-256 недоступен');return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');}
-function resetSectionTrack(file){sectionFile=file;sectionKey=null;sectionWave=null;sectionRows=[];sectionAnalysis=null;sectionDraft=null;sectionEdit=-1;sectionPreview=null;sectionPrevious=null;sectionPulseTime=null;if(sectionDialog.open)sectionDialog.close();}
-async function sectionStore(rows){const db=await photoDB;return new Promise((resolve,reject)=>{const tx=db.transaction('photos',rows===undefined?'readonly':'readwrite'),st=tx.objectStore('photos'),req=rows===undefined?st.get('sections:'+sectionKey):st.put(rows,'sections:'+sectionKey);tx.oncomplete=()=>resolve(req.result);tx.onerror=tx.onabort=()=>reject(tx.error);});}
+function resetSectionTrack(file){sectionFile=file;sectionKey=null;sectionWave=null;sectionRows=[];sectionAnalysis=null;sectionRestore=null;sectionBusy=false;sectionDraft=null;sectionEdit=-1;sectionPreview=null;sectionPrevious=null;sectionPulseTime=null;if(sectionDialog.open)sectionDialog.close();}
+async function sectionStore(rows,key=sectionKey){if(!key)throw Error("Трек не определён");const db=await photoDB;return new Promise((resolve,reject)=>{const tx=db.transaction('photos',rows===undefined?'readonly':'readwrite'),st=tx.objectStore('photos'),req=rows===undefined?st.get('sections:'+key):rows.length?st.put(rows,'sections:'+key):st.delete('sections:'+key);tx.oncomplete=()=>resolve(req.result);tx.onerror=tx.onabort=()=>reject(tx.error);});}
 function sectionBassFilter(sr){
   // Fourth-order Butterworth highpass and lowpass (two biquads each).
   const stages=[];
@@ -6397,11 +6398,31 @@ function sectionBassFilter(sr){
   }
   return v=>{for(const f of stages){const y=f.b0*v+f.z1;f.z1=f.b1*v-f.a1*y+f.z2;f.z2=f.b2*v-f.a2*y;v=y;}return v;};
 }
+function restoreSections(){
+  if(sectionRestore)return sectionRestore;
+  const file=sectionFile,serial=loadSerial;
+  sectionRestore=(async()=>{
+    const key=await sectionHash(file);if(serial!==loadSerial)return;
+    const stored=await sectionStore(undefined,key);if(serial!==loadSerial)return;
+    sectionKey=key;
+    sectionRows=Array.isArray(stored)?stored.filter(r=>Number.isFinite(r.start)&&Number.isFinite(r.end)&&r.start>=0&&r.end<=secDuration()+.05&&r.end>r.start&&Array.isArray(r.marks)&&r.marks.every(t=>Number.isFinite(t)&&t>=r.start&&t<r.end)):[];
+    sectionRows.sort((a,b)=>a.start-b.start);
+    if(sectionDialog.open){sectionList();sectionRender();}
+  })().catch(e=>{if(serial===loadSerial)sectionRestore=null;throw e;});
+  return sectionRestore;
+}
+async function commitSections(rows,after){
+  if(sectionBusy||!sectionKey)return;
+  const serial=loadSerial,key=sectionKey;sectionBusy=true;
+  try{await sectionStore(rows,key);if(serial!==loadSerial)return;sectionRows=rows;after();sectionList();sectionRender();}
+  catch(e){if(serial===loadSerial)secStatus('Не удалось сохранить');}
+  finally{if(serial===loadSerial)sectionBusy=false;}
+}
 async function prepareSections(){
   if(sectionAnalysis)return sectionAnalysis;
   const file=sectionFile,serial=loadSerial;
   sectionAnalysis=(async()=>{
-    const key=await sectionHash(file);if(serial!==loadSerial)return;
+    await restoreSections();if(serial!==loadSerial)return;
     if(!ac||ac.state==='closed')throw Error('Для анализа нужен Web Audio');
     const buf=await ac.decodeAudioData(await file.arrayBuffer());if(serial!==loadSerial)return;
     const step=Math.max(1,Math.round(buf.sampleRate*.005)),n=Math.ceil(buf.length/step),peaks=new Float32Array(n),attack=new Float32Array(n),channels=Array.from({length:buf.numberOfChannels},(_,i)=>buf.getChannelData(i));
@@ -6422,28 +6443,75 @@ async function prepareSections(){
       attack[k]=Math.max(0,rms-floor);floor=.88*floor+.12*rms;
       if(k%2048===0){await new Promise(r=>setTimeout(r,0));if(serial!==loadSerial)return;}
     }
-    sectionKey=key;sectionWave={peaks,attack,dt:step/buf.sampleRate};
-    const stored=await sectionStore();if(serial!==loadSerial)return;sectionRows=Array.isArray(stored)?stored.filter(r=>Number.isFinite(r.start)&&Number.isFinite(r.end)&&r.start>=0&&r.end<=secDuration()+.05&&r.end>r.start&&Array.isArray(r.marks)&&r.marks.every(t=>Number.isFinite(t)&&t>=r.start&&t<r.end)):[];sectionRows.sort((a,b)=>a.start-b.start);
+    sectionWave={peaks,attack,dt:step/buf.sampleRate};
+    const sorted=Float32Array.from(peaks).sort();sectionWave.reference=Math.max(.001,sorted[Math.floor((sorted.length-1)*.95)]||1);
   })().catch(e=>{if(serial===loadSerial){sectionAnalysis=null;secStatus(e.message||'Ошибка анализа');}throw e;});return sectionAnalysis;
 }
 function sectionNew(){sectionEdit=-1;sectionDraft={start:sectionPos,end:Math.min(secDuration(),sectionPos+2),photo:sectionPhotoIds[0]||'',marks:[]};sec('Count').value=3;sectionRender();}
 function sectionSeek(t){if(!audio)return;sectionPos=secClamp(t);pr.value=sectionPos;pr.oninput();sectionPrevious=null;sectionRender();}
-function sectionRender(){if(!sectionDialog.open)return;const dur=secDuration(),d=sectionDraft;sec('Time').textContent=sectionPos.toFixed(2)+' с / '+dur.toFixed(2);sec('Bounds').textContent=d?`${d.start.toFixed(2)} — ${d.end.toFixed(2)} с · ${d.marks.length} меток`:'';
-  for(const [name,lo,hi] of [['Overview',0,dur],['Detail',sectionPos-sectionWindow/2,sectionPos+sectionWindow/2]]){const cv=sec(name),w=Math.max(1,cv.clientWidth),h=cv.clientHeight||60,ratio=Math.min(2,devicePixelRatio||1);if(cv.width!==Math.round(w*ratio)||cv.height!==Math.round(h*ratio)){cv.width=Math.round(w*ratio);cv.height=Math.round(h*ratio);}const x=cv.getContext('2d');x.setTransform(ratio,0,0,ratio,0,0);x.fillStyle='#10141c';x.fillRect(0,0,w,h);const px=t=>(t-lo)/Math.max(.001,hi-lo)*w;
-    for(const r of [...sectionRows.filter((_,i)=>i!==sectionEdit),...(d?[d]:[])]){x.fillStyle=r===d?'#18586a':'#303c55';x.fillRect(px(r.start),0,px(r.end)-px(r.start),h);}
-    if(sectionWave){const {peaks,dt}=sectionWave;x.strokeStyle='#aab4c1';x.beginPath();for(let i=0;i<w;i++){let a=0;const l=Math.max(0,Math.floor((lo+i/w*(hi-lo))/dt)),r=Math.min(peaks.length,Math.ceil((lo+(i+1)/w*(hi-lo))/dt));for(let j=l;j<r;j++)a=Math.max(a,peaks[j]);x.moveTo(i+.5,h/2-a*h*.46);x.lineTo(i+.5,h/2+a*h*.46);}x.stroke();}
-    for(const r of [...sectionRows.filter((_,i)=>i!==sectionEdit),...(d?[d]:[])]){x.fillStyle='#ffd34a';for(const t of r.marks)x.fillRect(px(t)-1,2,2,h-4);}
-    x.fillStyle='white';x.fillRect(px(sectionPos)-1,0,2,h);
+function sectionTime(t,precision=0){
+  const scale=10**precision,v=Math.max(0,Math.floor(t*scale+1e-7));
+  return Math.floor(v/(60*scale))+':'+String(Math.floor(v/scale)%60).padStart(2,'0')+(precision?'.'+String(v%scale).padStart(precision,'0'):'');
+}
+function sectionRender(){
+  if(!sectionDialog.open)return;
+  const dur=secDuration(),d=sectionDraft,rows=[...sectionRows.filter((_,i)=>i!==sectionEdit),...(d?[d]:[])];
+  sec('Time').textContent=sectionTime(sectionPos,3)+' / '+sectionTime(dur,3);
+  sec('Bounds').textContent=d?`${sectionTime(d.start,3)} — ${sectionTime(d.end,3)} · ${d.marks.length} меток`:'';
+  for(const [name,lo,hi] of [['Overview',0,dur],['Detail',sectionPos-sectionWindow/2,sectionPos+sectionWindow/2]]){
+    const cv=sec(name),w=Math.max(1,cv.clientWidth),height=cv.clientHeight||76,h=height-18,ratio=Math.min(2,devicePixelRatio||1),span=Math.max(.001,hi-lo),px=t=>(t-lo)/span*w;
+    if(cv.width!==Math.round(w*ratio)||cv.height!==Math.round(height*ratio)){cv.width=Math.round(w*ratio);cv.height=Math.round(height*ratio);}
+    const x=cv.getContext('2d');x.setTransform(ratio,0,0,ratio,0,0);x.clearRect(0,0,w,height);x.fillStyle='#10141c';x.fillRect(0,0,w,h);
+    x.save();x.beginPath();x.rect(0,0,w,h);x.clip();
+    for(const r of rows){x.fillStyle=r===d?'rgba(24,184,213,.13)':'rgba(90,112,150,.18)';x.fillRect(px(r.start),0,px(r.end)-px(r.start),h);}
+    if(sectionWave){
+      const {peaks,dt,reference}=sectionWave;const stride=2.5;x.strokeStyle='#a6b0bf';x.lineWidth=1.2;x.beginPath();
+      for(let i=1.25;i<w;i+=stride){
+        const l=Math.max(0,Math.floor((lo+(i-stride/2)/w*span)/dt)),r=Math.min(peaks.length,Math.ceil((lo+(i+stride/2)/w*span)/dt));if(r<=l)continue;
+        let sum=0;for(let j=l;j<r;j++)sum+=peaks[j]*peaks[j];
+        const a=Math.min(1,Math.sqrt(sum/(r-l))/reference),v=a*h*.44;
+        x.moveTo(i,h/2-v);x.lineTo(i,h/2+v);
+      }x.stroke();
+    }
+    // Boundaries, cursor and flash heads have distinct shapes and drawing order.
+    const detail=name==='Detail',cursor=px(sectionPos);
+    for(const r of rows){
+      if(r.end<=r.start)continue;
+      x.strokeStyle=r===d?'#27e4e7':'#7893a8';x.lineWidth=r===d?1.5:1;x.setLineDash([4,3]);
+      for(const t of [r.start,r.end]){const pos=px(t);if(pos<0||pos>w)continue;x.beginPath();x.moveTo(pos,0);x.lineTo(pos,h);x.stroke();}
+      x.setLineDash([]);
+    }
+    if(d&&detail&&d.end>d.start){
+      x.font='bold 9px sans-serif';x.textBaseline='top';
+      const labels=[[d.start,'НАЧАЛО'],[d.end,'КОНЕЦ']];
+      let previousRight=-Infinity;
+      for(const [t,label] of labels){
+        const pos=px(t);if(pos<0||pos>w)continue;
+        const bw=x.measureText(label).width+8,left=Math.max(0,Math.min(w-bw,pos-bw/2));
+        const y=left<previousRight+3?14:0;previousRight=left+bw;
+        x.fillStyle='#146b79';x.fillRect(left,y,bw,13);x.fillStyle='#fff';x.fillText(label,left+4,y+2);
+      }
+    }
+    x.fillStyle='#27e4e7';x.fillRect(cursor-.75,0,1.5,h);
+    for(const r of rows){x.fillStyle='#ffd34a';for(const t of r.marks){const pos=px(t);if(pos<0||pos>w)continue;x.fillRect(pos-.65,detail?32:3,1.3,Math.max(0,h-(detail?35:6)));}}
+    x.restore();
+    if(cursor>=0&&cursor<=w){x.fillStyle='#27e4e7';x.fillRect(cursor-.75,h,1.5,5);x.beginPath();x.moveTo(cursor,h);x.lineTo(cursor-4,h+5);x.lineTo(cursor+4,h+5);x.closePath();x.fill();}
+    // Heads are drawn last, so a coincident cursor never obscures a flash.
+    if(detail){for(const r of rows)for(const t of r.marks){const pos=px(t);if(pos<0||pos>w)continue;x.beginPath();x.arc(pos,32,3.5,0,Math.PI*2);x.fillStyle='#ffd34a';x.fill();x.strokeStyle='#10141c';x.lineWidth=1;x.stroke();}}
+    x.font='10px monospace';x.fillStyle='#a6b0bf';x.textBaseline='top';
+    const target=span/Math.max(1,Math.floor(w/52)),step=[1,2,5,10,15,30,60,120,300,600,1200,3600].find(v=>v>=target)||Math.ceil(target/3600)*3600;
+    for(let t=Math.max(0,Math.ceil(lo/step)*step);t<=Math.min(hi,dur);t+=step){const pos=px(t),label=sectionTime(t),tw=x.measureText(label).width;x.fillText(label,Math.max(0,Math.min(w-tw,pos-tw/2)),h+7);}
   }
 }
-function sectionPhotos(){const box=sec('Photos');box.replaceChildren();backdropPhotos.forEach((img,i)=>{const b=document.createElement('button'),cv=document.createElement('canvas');cv.width=64;cv.height=44;cv.getContext('2d').drawImage(img,0,0,64,44);b.append(cv);b.style.border=sectionDraft?.photo===sectionPhotoIds[i]?'2px solid cyan':'1px solid #555';b.onclick=()=>{if(sectionDraft)sectionDraft.photo=sectionPhotoIds[i];sectionPhotos();};box.append(b);});}
-function sectionList(){const box=sec('List');box.replaceChildren();sectionRows.forEach((r,i)=>{const line=document.createElement('div'),edit=document.createElement('button'),del=document.createElement('button');edit.textContent=`${r.start.toFixed(2)}–${r.end.toFixed(2)} · ${r.marks.length} всп.`+(sectionPhotoIds.includes(r.photo)?'':' · нет фото');edit.onclick=()=>{sectionEdit=i;sectionDraft=structuredClone(r);sec('Count').value=r.marks.length;sectionSeek(r.start);sectionPhotos();};del.textContent='Удалить';del.onclick=async()=>{if(!confirm('Удалить участок?'))return;const rows=sectionRows.filter((_,j)=>i!==j);try{await sectionStore(rows);sectionRows=rows;sectionNew();sectionList();}catch(e){secStatus('Не удалось сохранить');}};line.append(edit,del);box.append(line);});}
-function sectionGenerate(){const d=sectionDraft,n=Number(sec('Count').value);if(!d||!sectionWave||!Number.isInteger(n)||n<1||n>500||d.end-d.start<n*sectionGap){secStatus('Увеличьте участок или уменьшите число вспышек');return;}const w=(d.end-d.start)/n,{attack,dt}=sectionWave;d.marks=[];for(let i=0;i<n;i++){const l=d.start+i*w,r=l+w;let best=(l+r)/2,score=.006;const low=Math.max(l,(d.marks.at(-1)??-Infinity)+sectionGap),high=Math.min(r-.0001,d.end-(n-1-i)*sectionGap-.0001);for(let j=Math.ceil(low/dt);j*dt<=high&&j<attack.length;j++){if(attack[j]>score&&attack[j]>=(attack[j-1]||0)&&attack[j]>=(attack[j+1]||0)){score=attack[j];best=j*dt;}}d.marks.push(Math.max(low,Math.min(high,best)));}secStatus('Метки можно сдвигать пальцем');sectionRender();}
-sec('Generate').onclick=sectionGenerate;sec('New').onclick=()=>{sectionNew();sectionPhotos();};
-for(const [name,key] of [['Start','start'],['End','end']])sec(name).onclick=()=>{if(!sectionDraft)return;sectionDraft[key]=sectionPos;sectionDraft.marks=[];sectionRender();};
-sec('Save').onclick=async()=>{const d=sectionDraft,n=Number(sec('Count').value);if(!sectionKey||!d||!sectionPhotoIds.includes(d.photo)||d.end<=d.start||d.marks.length!==n||!n||d.marks.some((t,i)=>t<d.start||t>=d.end||(i&&t-d.marks[i-1]<sectionGap-1e-6))||sectionRows.some((r,i)=>i!==sectionEdit&&d.start<r.end&&d.end>r.start)){secStatus('Проверьте границы, фото, метки и перекрытия');return;}const rows=[...sectionRows.filter((_,i)=>i!==sectionEdit),structuredClone(d)].sort((a,b)=>a.start-b.start);try{await sectionStore(rows);sectionRows=rows;sectionEdit=rows.findIndex(r=>r.start===d.start);secStatus('Сохранено');sectionList();sectionRender();}catch(e){secStatus('Не удалось сохранить');}};
+function sectionPhotos(){const box=sec('Photos');box.replaceChildren();backdropPhotos.forEach((img,i)=>{const b=document.createElement('button'),cv=document.createElement('canvas');cv.width=64;cv.height=44;cv.getContext('2d').drawImage(img,0,0,64,44);b.append(cv);b.style.border=sectionDraft?.photo===sectionPhotoIds[i]?'2px solid cyan':'1px solid #555';b.onclick=()=>{if(sectionBusy)return;if(sectionDraft)sectionDraft.photo=sectionPhotoIds[i];sectionPhotos();};box.append(b);});}
+function sectionList(){const box=sec('List');box.replaceChildren();sectionRows.forEach((r,i)=>{const line=document.createElement('div'),edit=document.createElement('button'),del=document.createElement('button');edit.textContent=`${r.start.toFixed(2)}–${r.end.toFixed(2)} · ${r.marks.length} всп.`+(sectionPhotoIds.includes(r.photo)?'':' · нет фото');edit.onclick=()=>{if(sectionBusy)return;sectionEdit=i;sectionDraft=structuredClone(r);sec('Count').value=r.marks.length;sectionSeek(r.start);sectionPhotos();};del.textContent='Удалить';del.onclick=async()=>{if(!confirm('Удалить участок?'))return;const rows=sectionRows.filter((_,j)=>i!==j);await commitSections(rows,()=>{sectionNew();sectionPhotos();});};line.append(edit,del);box.append(line);});}
+function sectionGenerate(){if(sectionBusy)return;const d=sectionDraft,n=Number(sec('Count').value);if(!d||!sectionWave||!Number.isInteger(n)||n<1||n>500||d.end-d.start<n*sectionGap){secStatus('Увеличьте участок или уменьшите число вспышек');return;}const w=(d.end-d.start)/n,{attack,dt}=sectionWave;d.marks=[];for(let i=0;i<n;i++){const l=d.start+i*w,r=l+w;let best=(l+r)/2,score=.006;const low=Math.max(l,(d.marks.at(-1)??-Infinity)+sectionGap),high=Math.min(r-.0001,d.end-(n-1-i)*sectionGap-.0001);for(let j=Math.ceil(low/dt);j*dt<=high&&j<attack.length;j++){if(attack[j]>score&&attack[j]>=(attack[j-1]||0)&&attack[j]>=(attack[j+1]||0)){score=attack[j];best=j*dt;}}d.marks.push(Math.max(low,Math.min(high,best)));}secStatus('Метки можно сдвигать пальцем');sectionRender();}
+sec('Generate').onclick=sectionGenerate;sec('New').onclick=()=>{if(sectionBusy)return;sectionNew();sectionPhotos();};
+for(const [name,key] of [['Start','start'],['End','end']])sec(name).onclick=()=>{if(sectionBusy||!sectionDraft)return;sectionDraft[key]=sectionPos;sectionDraft.marks=[];sectionRender();};
+sec('Save').onclick=async()=>{const d=sectionDraft,n=Number(sec('Count').value);if(sectionBusy||!sectionKey||!sectionWave||!d||!sectionPhotoIds.includes(d.photo)||d.end<=d.start||d.marks.length!==n||!n||d.marks.some((t,i)=>t<d.start||t>=d.end||(i&&t-d.marks[i-1]<sectionGap-1e-6))||sectionRows.some((r,i)=>i!==sectionEdit&&d.start<r.end&&d.end>r.start)){secStatus('Проверьте границы, фото, метки и перекрытия');return;}const rows=[...sectionRows.filter((_,i)=>i!==sectionEdit),structuredClone(d)].sort((a,b)=>a.start-b.start);await commitSections(rows,()=>{if(sectionDraft===d)sectionEdit=rows.findIndex(r=>r.start===d.start);secStatus('Сохранено');});};
+sec('Reset').onclick=async()=>{if(sectionBusy||!sectionKey||!confirm('Удалить все участки и ручные вспышки этого трека?'))return;await commitSections([],()=>{if(sectionPreview){sectionPreview=null;pa.onclick();sec('Play').textContent='Прослушать ↻';}sectionPrevious=null;sectionPulseTime=null;sectionNew();sectionPhotos();secStatus('Разметка сброшена');});};
 sec('Overview').onpointerdown=e=>{const r=e.currentTarget.getBoundingClientRect();sectionSeek((e.clientX-r.left)/r.width*secDuration());};
-sec('Detail').onpointerdown=e=>{if(!sectionDraft)return;const cv=e.currentTarget,r=cv.getBoundingClientRect(),t=sectionPos+(e.clientX-r.left-r.width/2)*sectionWindow/r.width;let i=-1,dist=sectionWindow*10/r.width;sectionDraft.marks.forEach((m,j)=>{const d=Math.abs(m-t);if(d<dist){dist=d;i=j;}});sectionDrag={x:e.clientX,pos:sectionPos,i,mark:sectionDraft.marks[i],was:playing};if(playing)pa.onclick();cv.setPointerCapture(e.pointerId);};
+sec('Detail').onpointerdown=e=>{if(sectionBusy||!sectionDraft)return;const cv=e.currentTarget,r=cv.getBoundingClientRect(),t=sectionPos+(e.clientX-r.left-r.width/2)*sectionWindow/r.width;let i=-1,dist=sectionWindow*10/r.width;sectionDraft.marks.forEach((m,j)=>{const d=Math.abs(m-t);if(d<dist){dist=d;i=j;}});sectionDrag={x:e.clientX,pos:sectionPos,i,mark:sectionDraft.marks[i],was:playing};if(playing)pa.onclick();cv.setPointerCapture(e.pointerId);};
 sec('Detail').onpointermove=e=>{if(!sectionDrag)return;const g=sectionDrag,delta=(e.clientX-g.x)*sectionWindow/e.currentTarget.clientWidth;if(g.i<0)sectionPos=secClamp(g.pos-delta);else{const d=sectionDraft,i=g.i;d.marks[i]=Math.max(i?d.marks[i-1]+sectionGap:d.start,Math.min(i+1<d.marks.length?d.marks[i+1]-sectionGap:d.end-.0001,g.mark+delta));}sectionRender();};
 async function sectionResume(trusted){
   const preview=sectionPreview;
@@ -6487,7 +6555,7 @@ function updateSectionSchedule(clock){
   // Preserve a manual pulse across the section boundary; never queue missed frames.
   return inside||!!sectionPreview||sectionPulseTime!==null;
 }
-document.getElementById('photoSections').onclick=async()=>{if(!sectionFile||!secDuration()){photoUI('Сначала загрузите трек');return;}document.getElementById('photoDialog').close();sectionPos=audio.currentTime;sectionDialog.showModal();sectionNew();sectionPhotos();sectionList();secStatus('Анализ аудио…');try{await prepareSections();if(sectionDialog.open){secStatus('Готово');sectionList();sectionRender();}}catch(e){secStatus(e.message||'Ошибка анализа');}};
+document.getElementById('photoSections').onclick=async()=>{if(sectionBusy)return;if(!sectionFile||!secDuration()){photoUI('Сначала загрузите трек');return;}document.getElementById('photoDialog').close();sectionPos=audio.currentTime;sectionDialog.showModal();sectionNew();sectionPhotos();sectionList();secStatus('Анализ аудио…');const serial=loadSerial;try{await prepareSections();if(serial===loadSerial&&sectionDialog.open){secStatus('Готово');sectionList();sectionRender();}}catch(e){if(serial===loadSerial)secStatus(e.message||'Ошибка анализа');}};
 
 var backdropInput=document.getElementById('backdropInput');
 var backdropStatus=document.getElementById('backdropStatus');
