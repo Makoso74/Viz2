@@ -11,6 +11,8 @@
 <!-- neon-icon:end -->
 <style>
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body,body *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input:not([type]),input[type=text],input[type=number],input[type=search],input[type=email],input[type=url],input[type=tel],input[type=password],textarea,[contenteditable=true],[contenteditable=true] *{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 html,body{height:100%;overflow:hidden;background:#000000;color:#c8c8e8;font-family:system-ui,sans-serif;touch-action:none}
 body{display:flex;flex-direction:column;height:100dvh}
 .ui{position:absolute;left:0;right:0;z-index:2;background:#000000;transition:opacity .2s}
@@ -5183,7 +5185,7 @@ window.addEventListener('pointermove',event=>{
 for(const type of ['pointerup','pointercancel'])window.addEventListener(type,event=>{if(fxPress&&event.pointerId===fxPress.id)cancelFXPress();});
 window.addEventListener('blur',cancelFXPress);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelFXPress();});
-botUI.addEventListener('contextmenu',event=>{if(event.target.closest('button[data-fx],button[data-range-cycle],#backdropPick,#textFigure'))event.preventDefault();});
+document.addEventListener('contextmenu',event=>{if(event.target instanceof Element&&!event.target.closest('input:not([type]),input[type=text],input[type=number],input[type=search],input[type=email],input[type=url],input[type=tel],input[type=password],textarea,[contenteditable=true]'))event.preventDefault();});
 botUI.addEventListener('keydown',event=>{
   const button=event.target.closest('button[data-fx],button[data-range-cycle],#backdropPick,#textFigure');
   if(button&&event.shiftKey&&event.key==='Enter'){
@@ -6276,7 +6278,6 @@ function saveClip(){
 }
 clipBtn.addEventListener('pointerdown',()=>{clipLong=false;if(!clipSession&&!clipSharing)clipPress=setTimeout(()=>{clipLong=true;if(clipFile){if(confirm('Удалить записанный клип?')){clipFile=null;clipUI();}}else openClipQuality();},700);});
 for(const event of ['pointerup','pointerleave','pointercancel'])clipBtn.addEventListener(event,()=>clearTimeout(clipPress));
-clipBtn.addEventListener('contextmenu',e=>e.preventDefault());
 clipBtn.onclick=()=>{if(clipLong){clipLong=false;return;}if(clipFile)saveClip();else if(clipSession)stopClip();else startClip();};
 window.addEventListener('pagehide',()=>stopClip('Страница закрывается'));
 
