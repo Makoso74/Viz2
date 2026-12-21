@@ -5282,7 +5282,7 @@ function syncControls(){var ready=mediaState==='ready';pl.disabled=!ready||playi
     !playing&&
     !starting&&
     !transportWanted
-  );st.disabled=!ready;pr.disabled=!ready||!audio||audio.readyState<1}
+  );st.disabled=!ready;pr.disabled=!ready||!audio||audio.readyState<1;if(clipBtn)clipUI()}
 function failMedia(){halt(false,"Ошибка аудио");mediaState='error';if(audio)audio.pause();pr.value=0;pr.max=100;ct.textContent=du.textContent='0:00';fn.textContent='Не удалось открыть файл';syncControls();showUI();idle()}
 var loadSerial=0;
 async function load(file){
@@ -5493,6 +5493,9 @@ function transportStarted(
   recovering
 ){
   if(!direct)muteOutput(false);
+  if(clipSession?.launching&&clipSession.audio===current&&clipSession.context===context&&!direct){
+    clipSession.launching=false;clipUI();
+  }
   resumeClip(current,context,direct);
 
   starting=false;
@@ -6180,9 +6183,9 @@ var clipBtn=document.getElementById('recBtn');
 var clipSupported=typeof MediaRecorder!=='undefined'&&typeof c.captureStream==='function';
 clipBtn.hidden=!clipSupported;
 function clipUI(){
-  clipBtn.disabled=clipSharing||!!(clipSession&&clipSession.stopping);
+  clipBtn.disabled=clipSharing||starting||!!(clipSession&&(clipSession.stopping||clipSession.launching));
   clipBtn.style.color=clipSession?'#ff5a5a':'';
-  clipBtn.textContent=clipSession?(clipSession.stopping?'…':(clipSession.pausedAt!=null?'Ⅱ ':'● ')+fmt(clipElapsed(clipSession))):(clipFile?'Сохранить':'Запись '+clipQuality+'p');
+  clipBtn.textContent=clipSession?((clipSession.stopping||clipSession.launching)?'…':(clipSession.pausedAt!=null?'Ⅱ ':'● ')+fmt(clipElapsed(clipSession))):(clipFile?'Сохранить':'Запись '+clipQuality+'p');
   clipBtn.title=clipFile?'Сохранить клип (долгое нажатие — удалить)':'Записать клип (долгое нажатие — качество)';
 }
 function clipNotice(message){alert(message);}
@@ -6200,12 +6203,13 @@ function finishClip(session,failed){
   const expected=session.expected, elapsed=session.elapsed??clipElapsed(session), reason=session.reason||"Кодировщик остановился";
   releaseClip(session);
   resize();
-  if(!failed&&type&&session.chunks.length){
+  if(!failed&&!session.launching&&type&&session.chunks.length){
     const mime=type.split(';')[0];
     const name='neon-drive-'+new Date().toISOString().replace(/[:.]/g,'-')+(mime==='video/mp4'?'.mp4':'.webm');
     clipFile=new File(session.chunks,name,{type:mime});
   }
   session.chunks.length=0;clipUI();
+  if(session.launching){if(failed)clipNotice('Не удалось начать запись видео.');return;}
   if(failed||!clipFile){clipNotice('Не удалось завершить запись видео.');return;}
   const file=clipFile;
   const video=document.createElement('video'),url=URL.createObjectURL(file);
@@ -6225,6 +6229,7 @@ function finishClip(session,failed){
 }
 function pauseClip(){
   const s=clipSession;if(!s||s.stopping||s.pausedAt!=null)return;
+  if(s.launching){stopClip("Запуск отменён");return;}
   try{if(s.rec.state!=='recording')throw Error('Recorder inactive');s.rec.pause();s.pausedAt=performance.now();clipUI();}catch(e){stopClip('Пауза не поддерживается');}
 }
 function resumeClip(current,context,direct){
@@ -6234,17 +6239,28 @@ function resumeClip(current,context,direct){
 }
 function stopClip(reason='Остановлено вручную'){
   const session=clipSession;if(!session||session.stopping)return;
+  if(session.launching){
+    try{if(session.rec?.state!=='inactive')session.rec?.stop();}catch(e){}
+    releaseClip(session);session.chunks.length=0;resize();clipUI();
+    if(!document.hidden&&reason!=='Страница закрывается'&&reason!=='Страница ушла в фон'){
+      clipNotice('Запись отменена: '+reason+'.');
+    }
+    return;
+  }
   session.reason=reason;session.elapsed=clipElapsed(session);session.stopping=true;clipUI();
   try{if(session.rec.state!=='inactive')session.rec.stop();
     session.watchdog=setTimeout(()=>finishClip(session,true),10000);
   }catch(e){finishClip(session,true);}
 }
-function startClip(){
-  if(!clipSupported||clipSession||clipFile)return;
-  if(!playing||!audio||audio.paused||transportDirect||!an||!ac||ac.state!=='running'){
-    clipNotice('Запусти музыку в режиме визуализации. В прямом режиме звука запись недоступна.');return;
+function startClip(event){
+  if(!event?.isTrusted||!clipSupported||clipSession||clipFile||starting||document.hidden)return;
+  if(!audio||mediaState!=='ready'){clipNotice('Сначала загрузи аудио.');return;}
+  if(transportDirect||transportBroken||!an||!ac||ac.state==='closed'){
+    clipNotice('Запись доступна только в режиме визуализации. Восстанови звук через ▶.');return;
   }
-  const session={node:an,audio,context:ac,chunks:[],started:performance.now(),pausedTotal:0,pausedAt:null,expected:audio.duration-audio.currentTime};
+  const launching=!playing||!transportHealthy(audio,ac);
+  if(audio.ended)audio.currentTime=0;
+  const session={node:an,audio,context:ac,launching,chunks:[],started:performance.now(),pausedTotal:0,pausedAt:null,expected:audio.duration-audio.currentTime};
   clipSession=session;
   try{
     session.profile=clipProfiles.find(p=>p.id===clipQuality);
@@ -6269,6 +6285,13 @@ function startClip(){
     session.rec.onstop=()=>finishClip(session,false);
     session.rec.onerror=()=>finishClip(session,true);
     session.rec.start(1000);session.started=performance.now();session.timer=setInterval(clipUI,500);clipUI();
+    if(launching){
+      transportRecoveryUsed=false;
+      startTransport(true,false).finally(()=>{
+        if(clipSession===session&&session.launching)stopClip('Не удалось запустить воспроизведение');
+        clipUI();
+      });
+    }
   }catch(e){finishClip(session,true);}
 }
 function downloadClip(file){
@@ -6288,7 +6311,7 @@ function saveClip(){
 }
 clipBtn.addEventListener('pointerdown',()=>{clipLong=false;if(!clipSession&&!clipSharing)clipPress=setTimeout(()=>{clipLong=true;if(clipFile){if(confirm('Удалить записанный клип?')){clipFile=null;clipUI();}}else openClipQuality();},700);});
 for(const event of ['pointerup','pointerleave','pointercancel'])clipBtn.addEventListener(event,()=>clearTimeout(clipPress));
-clipBtn.onclick=()=>{if(clipLong){clipLong=false;return;}if(clipFile)saveClip();else if(clipSession)stopClip();else startClip();};
+clipBtn.onclick=event=>{if(clipLong){clipLong=false;return;}if(starting||clipSession?.launching)return;if(clipFile)saveClip();else if(clipSession)stopClip();else startClip(event);};
 window.addEventListener('pagehide',()=>stopClip('Страница закрывается'));
 
 clipUI();
