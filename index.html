@@ -5332,7 +5332,7 @@ function makeTransportAudio(serial,position){
   current.onseeking=()=>{if(audio===current)resetBackdrop();};
   current.onseeked=()=>{if(audio===current)sectionPrevious=current.currentTime;};
   current.ontimeupdate=function(){if(audio!==current)return;sectionPlaybackUI();updateFXCycles();if(!playing||transportDirect)idle();if(transportDirect)sectionFinishPreview();if(!playing)return;pr.value=current.currentTime;ct.textContent=fmt(current.currentTime)};
-  current.onended=function(){if(audio!==current||mediaState!=='ready')return;resetEmojiFX();resetEmojiAuto();halt(false,"Конец трека");pr.value=current.duration;ct.textContent=fmt(current.duration);syncControls();showUI()};
+  current.onended=function(){if(audio!==current||mediaState!=='ready')return;if(sectionPreview&&playing&&!sectionDrag&&sectionDialog.open){sectionSeek(sectionPreview.start);playing=false;sectionResume(false);return;}resetEmojiFX();resetEmojiAuto();halt(false,"Конец трека");pr.value=current.duration;ct.textContent=fmt(current.duration);syncControls();showUI()};
   current.onerror=function(){if(audio===current)failMedia()};
   current.onpause=function(){
     if(
@@ -6404,9 +6404,25 @@ sec('Save').onclick=async()=>{const d=sectionDraft,n=Number(sec('Count').value);
 sec('Overview').onpointerdown=e=>{const r=e.currentTarget.getBoundingClientRect();sectionSeek((e.clientX-r.left)/r.width*secDuration());};
 sec('Detail').onpointerdown=e=>{if(!sectionDraft)return;const cv=e.currentTarget,r=cv.getBoundingClientRect(),t=sectionPos+(e.clientX-r.left-r.width/2)*sectionWindow/r.width;const i=sectionDraft.marks.findIndex(m=>Math.abs(m-t)<sectionWindow*10/r.width);sectionDrag={x:e.clientX,pos:sectionPos,i,mark:sectionDraft.marks[i],was:playing};if(playing)pa.onclick();cv.setPointerCapture(e.pointerId);};
 sec('Detail').onpointermove=e=>{if(!sectionDrag)return;const g=sectionDrag,delta=(e.clientX-g.x)*sectionWindow/e.currentTarget.clientWidth;if(g.i<0)sectionPos=secClamp(g.pos-delta);else{const d=sectionDraft,i=g.i;d.marks[i]=Math.max(i?d.marks[i-1]+sectionGap:d.start,Math.min(i+1<d.marks.length?d.marks[i+1]-sectionGap:d.end-.0001,g.mark+delta));}sectionRender();};
-function sectionFinish(e){if(!sectionDrag)return;const g=sectionDrag;sectionDrag=null;if(g.i<0)sectionSeek(sectionPos);if(g.was)pl.onclick();}
+async function sectionResume(trusted){
+  const preview=sectionPreview;
+  if(trusted)transportRecoveryUsed=false;
+  const pending=startTransport(trusted,!trusted);
+  const token=epoch;
+  await pending;
+  if(sectionPreview!==preview||!sectionDialog.open||starting||(token!==epoch&&playing))return;
+  if(preview&&!playing){sectionPreview=null;sec('Play').textContent='Прослушать ↻';secStatus('Не удалось возобновить звук');}
+  else if(preview)sec('Play').textContent='Стоп';
+}
+function sectionFinish(e){if(!sectionDrag)return;const g=sectionDrag;sectionDrag=null;if(g.i<0)sectionSeek(sectionPos);if(g.was&&e.isTrusted)sectionResume(true);else if(g.was&&sectionPreview){sectionPreview=null;sec('Play').textContent='Прослушать ↻';}}
 sec('Detail').onpointerup=sec('Detail').onpointercancel=sectionFinish;
-sec('Play').onclick=()=>{if(sectionPreview){sectionPreview=null;pa.onclick();sec('Play').textContent='Прослушать ↻';return;}if(!sectionDraft||sectionDraft.end<=sectionDraft.start)return;sectionPreview=sectionDraft;sectionSeek(sectionDraft.start);sec('Play').textContent='Стоп';if(!playing)pl.onclick();};
+sec('Play').onclick=e=>{
+  if(!e.isTrusted)return;
+  if(sectionPreview){sectionPreview=null;pa.onclick();sec('Play').textContent='Прослушать ↻';return;}
+  if(starting||!audio||mediaState!=='ready'||!sectionDraft||sectionDraft.end<=sectionDraft.start)return;
+  sectionPreview=sectionDraft;sectionSeek(sectionDraft.start);
+  if(playing)sec('Play').textContent='Стоп';else sectionResume(true);
+};
 sec('Close').onclick=()=>sectionDialog.close();sectionDialog.onclose=()=>{if(sectionPreview){sectionPreview=null;pa.onclick();}sectionDrag=null;sec('Play').textContent='Прослушать ↻';};
 function sectionPlaybackUI(){if(!sectionDialog.open||sectionDrag||!audio)return;sectionPos=secClamp(audio.currentTime);sectionRender();}
 function sectionFinishPreview(){
