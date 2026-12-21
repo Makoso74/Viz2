@@ -579,7 +579,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   <form id="textForm"><p>Text · до 10 символов</p><input id="textValue" aria-label="Текст" required style="font-size:16px;max-width:100%"><select id="textFont" aria-label="Шрифт"><option value="normal">Обычный</option><option value="bold">Жирный</option><option value="italic">Курсив</option></select><p id="textError" role="status"></p><button type="submit">Сохранить</button> <button type="button" id="textCancel">Отмена</button></form>
 </dialog>
 <dialog id="photoDialog" class="ui" style="color:white;border:1px solid #555;border-radius:12px;padding:16px">
-  <form method="dialog"><p>Фон</p><button type="button" id="photoBrightness">Яркость фото</button> <label for="photoOrder">Порядок </label><select id="photoOrder"><option value="random">Random</option><option value="sequence">Sequence</option></select> <label for="photoFlash">Вспышки </label><select id="photoFlash"><option value="single">Single</option><option value="multi">Multi</option></select> <button type="button" id="photoClear">Очистить фото</button> <button>Закрыть</button></form>
+  <form method="dialog"><p>Фон</p><button type="button" id="photoBrightness">Яркость фото</button> <label for="photoOrder">Порядок </label><select id="photoOrder"><option value="random">Random</option><option value="sequence">Sequence</option></select> <label for="photoFlash">Вспышки </label><select id="photoFlash"><option value="single">Single</option><option value="multi">Multi</option></select> <button type="button" id="photoSections">Вспышки по участкам</button> <button type="button" id="photoClear">Очистить фото</button> <button>Закрыть</button></form>
 </dialog>
 <dialog id="clipQualityDialog" class="ui" style="color:white;border:1px solid #555;border-radius:12px;padding:16px">
   <form method="dialog"><p>Разрешение видео</p><p id="clipQualityDuration"></p><div id="clipQualityOptions" style="display:grid;gap:8px"></div><button>Закрыть</button></form>
@@ -917,6 +917,7 @@ function readAudioAdmission(clock){
 var backdropArmed=true, backdropReleaseAt=null, backdropPulseAt=null, backdropPulsePeak=0, backdropLastHit=-Infinity;
 const PHOTO_SERIES_GAP=250, PHOTO_MIN_GAP=140;
 function resetBackdrop(){
+  sectionPrevious=null; sectionPulseTime=null;
   backdropEnvelope=0;backdropArmed=true;backdropReleaseAt=null;
   backdropPulseAt=null;backdropPulsePeak=0;backdropLastHit=-Infinity;
 }
@@ -928,7 +929,9 @@ function readBackdropSpectrum(){
     freqBuf[i]=Number.isNaN(v)?0:Math.floor(Math.max(0,Math.min(1,(v-lo)/span))*255);
   }
 }
+function triggerPhotoPulse(now,peak){backdropPulseAt=now;backdropPulsePeak=peak;backdropLastHit=now;}
 function updateBackdrop(clock,admit){
+  const manual=updateSectionSchedule(clock);
   var hz=ac.sampleRate/an.fftSize, peak=-Infinity, index=0, outside=-Infinity;
   var spec=backdropSpectrum;
   for(var i=1;i<spec.length-1 && i*hz<=180;i++){
@@ -975,20 +978,18 @@ function updateBackdrop(clock,admit){
   // Reuse the existing impact detector for rapid retriggers; keep the photo bass gate.
   const multi=backdropFlash==="multi", gap=now-backdropLastHit;
   const repeat=multi&&lastImpact===now&&gap>=PHOTO_MIN_GAP;
-  if(admit&&target>=.28&&(backdropArmed||repeat)&&(!multi||gap>=PHOTO_MIN_GAP)){
+  if(!manual&&admit&&target>=.28&&(backdropArmed||repeat)&&(!multi||gap>=PHOTO_MIN_GAP)){
     backdropArmed=false;
     backdropReleaseAt=null;
-    backdropPulseAt=now;
     if(backdropBrightness>0&&(!multi||gap>PHOTO_SERIES_GAP||!backdrop))advanceBackdrop();
-    backdropLastHit=now;
-    backdropPulsePeak=.48+.37*target;
+    sectionPulseTime=null;triggerPhotoPulse(now,.48+.37*target);
   }
 
   backdropEnvelope=0;
 
   if(backdropPulseAt===null)return;
 
-  var age=Math.max(0,now-backdropPulseAt);
+  var age=Math.max(0,sectionPulseTime===null?now-backdropPulseAt:(audio.currentTime-sectionPulseTime)*1000);
 
   // Immediate peak, brief sharp hold, then a single 150 ms decay.
   if(age<150){
@@ -999,6 +1000,7 @@ function updateBackdrop(clock,admit){
 
   backdropPulseAt=null;
   backdropPulsePeak=0;
+  sectionPulseTime=null;
 }
 function releaseWake(){if(wake){wake.release().catch(function(){});wake=null}}
 async function keepAwake(){if(!playing||wake||!navigator.wakeLock||document.hidden)return;var token=epoch;try{var lock=await navigator.wakeLock.request('screen');if(token!==epoch||!playing||wake){await lock.release();return}wake=lock;lock.addEventListener('release',function(){if(wake===lock)wake=null})}catch(e){}}
@@ -2082,9 +2084,21 @@ let contourActive=0,contourSpread=0,contourBass=0,contourWasOn=false;
 function contourPadding(r){
   return emojiFX.contour?r*.065*Math.max(.5,Math.min(1.5,emojiContourThickness/100))+Math.max(1,r*.025):0;
 }
-function prepareContour(r,bass){
+const contourDefaultSources=contourSources.slice();
+function prepareContour(r,bass,textEdges=null){
   if(!emojiFX.contour||r<=0){contourActive=0;contourBass=0;contourWasOn=false;return;}
   const kick=fxUnit(bass),thickness=Math.max(.5,Math.min(1.5,emojiContourThickness/100));
+  if(textEdges){
+    contourSources.set(textEdges);
+    const blend=contourWasOn?.18:1;
+    contourActive+=(400+800*kick-contourActive)*blend;
+    contourBass+=(kick-contourBass)*blend;
+    contourSpread=0;
+    contourNormals.fill(0);contourWeight.fill(1);
+    contourWasOn=true;
+    return;
+  }
+  contourSources.set(contourDefaultSources);
   const grid=contourGridSize,mid=grid>>1;
   let extent=r;
   for(let i=0;i<emojiN;i++)extent=Math.max(extent,Math.abs(emojiXY[i*2]),Math.abs(emojiXY[i*2+1]));
@@ -3496,6 +3510,7 @@ function makeTextGeometry(text,font){
   const xy=([x,y])=>[(x-(l+r)/2)*scale,(y-(t+b)/2)*scale];
   const flat=new Float32Array(emojiN*EMOJI_STRIDE),volume=new Float32Array(flat.length);
   const light=new Float32Array(emojiN);const path=new Path2D();
+  const rim=[];
   for(const point of edge){const [x,y]=xy(point);path.moveTo(x,y);path.lineTo(x+scale*.6,y);}
   for(let i=0;i<emojiN;i++){
     const p=i*EMOJI_STRIDE,side=i%5===0;
@@ -3505,12 +3520,17 @@ function makeTextGeometry(text,font){
     volume.set(flat.subarray(p,p+EMOJI_STRIDE),p);
     const depth=(b-t+1)*scale*.20;
     const wall=i>=Math.round(emojiN*.55)&&i<Math.round(emojiN*.90),back=i>=Math.round(emojiN*.90);
-    const [vx,vy]=xy((wall?edge:area)[Math.floor(emojiHash(i+71201)*(wall?edge.length:area.length))]);
+    const frontRim=!wall&&!back&&i%2===0;
+    const pool=wall||frontRim?edge:area;
+    const [vx,vy]=xy(pool[Math.floor(emojiHash(i+71201)*pool.length)]);
+    if(frontRim||wall)rim.push(i);
     volume[p]=vx;volume[p+1]=vy;volume[p+4]=(vx+1.6)/3.2;
     volume[p+5]=wall?(emojiHash(i+71203)*2-1)*depth:back?depth:-depth;
     light[i]=wall?.62+.22*emojiHash(i+71204):back?.45:1;
   }
-  return {flat,volume,light,path,extent:Math.max((r-l)*scale,(b-t)*scale)/2};
+  const contour=new Uint16Array(contourReserve);
+  for(let j=0;j<contourReserve;j++)contour[j]=rim[Math.floor(((j*719)%contourReserve)*rim.length/contourReserve)];
+  return {flat,volume,light,path,contour,extent:Math.max((r-l)*scale,(b-t)*scale)/2};
 }
 function getTextGeometry(){return textGeometry||(textGeometry=makeTextGeometry(figureText,figureFont));}
 function emojiShape(kind) {
@@ -4323,9 +4343,9 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
     const turnMix=depthMix*depthMix*(3-2*depthMix);
     const emojiAY=emojiVolumeYaw*turnMix;
 
-    const ax=lerp(lerp(oldAX,emojiAX,faceMix),(.209+.052*Math.cos(phaseTime*.31))*depthMix,textMix);
+    const ax=lerp(lerp(oldAX,emojiAX,faceMix),0,textMix);
 
-    const ay=lerp(lerp(oldAY,emojiAY,faceMix),(.489+.105*Math.sin(phaseTime*.48))*depthMix,textMix);
+    const ay=lerp(lerp(oldAY,emojiAY,faceMix),(.524*Math.sin(phaseTime*.48))*depthMix,textMix);
 
     ca=Math.cos(ax);
     sa=Math.sin(ax);
@@ -4511,9 +4531,8 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
       const y1=py*ca-z1*sa;
       const z2=py*sa+z1*ca;
 
-      const roll=.087*Math.sin(phaseTime*.39)*depthMix*textMix;
-      px=x1*Math.cos(roll)-y1*Math.sin(roll);
-      py=x1*Math.sin(roll)+y1*Math.cos(roll);
+      px=x1;
+      py=y1;
 
       // Positive Z is the distant side.
       const rear=Math.max(
@@ -4650,7 +4669,8 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   }
 
   drawFXChroma(ctx,r,size);
-  prepareContour(r,playing?fxUnit(metrics.bass||0):0);
+  const textRim=textMix===1&&depthMix===1?getTextGeometry().contour:null;
+  prepareContour(r,playing?fxUnit(metrics.bass||0):0,textRim);
   drawFXAttached(ctx,r,playing,Number.isFinite(metrics.fxPanelBottom));
 
   if(emojiFX.flow)return;
@@ -4744,6 +4764,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
 
           dot*=1-soften*rear;
         }
+        if(shell>=0&&textRim)dot*=Math.max(.5,Math.min(1.5,emojiContourThickness/100));
         dot*=spatialLightFrame[i];
         ctx.moveTo(x+dot,y);
         ctx.arc(x,y,dot,0,emojiTau);
@@ -5254,6 +5275,7 @@ function failMedia(){halt(false,"Ошибка аудио");mediaState='error';if
 var loadSerial=0;
 async function load(file){
 var serial=++loadSerial;
+resetSectionTrack(file);
 stop('Смена трека');mediaState='loading';syncControls();fn.textContent=file.name;du.textContent='0:00';pr.max=100;
  transportBroken=false; transportDirect=false;
 if(audio){var old=audio.src;retireTransportAudio(audio);URL.revokeObjectURL(old);audio=null}
@@ -5286,7 +5308,7 @@ var transportForegroundPending=false;
 var transportFailures=0;
 function retireTransportAudio(current){
   current.onloadedmetadata=current.oncanplay=current.ontimeupdate=current.onended=current.onerror=null;
-  current.onpause=current.onplaying=null;
+  current.onpause=current.onplaying=current.onseeking=current.onseeked=null;
   current.pause();current.removeAttribute('src');current.load();
 }
 function detachTransportGraph(){
@@ -5307,7 +5329,9 @@ function makeTransportAudio(serial,position){
     if(mediaState==='loading')mediaState='ready';syncControls();
   }
   current.onloadedmetadata=current.oncanplay=markReady;
-  current.ontimeupdate=function(){if(audio!==current)return;updateFXCycles();if(!playing||transportDirect)idle();if(!playing)return;pr.value=current.currentTime;ct.textContent=fmt(current.currentTime)};
+  current.onseeking=()=>{if(audio===current)resetBackdrop();};
+  current.onseeked=()=>{if(audio===current)sectionPrevious=current.currentTime;};
+  current.ontimeupdate=function(){if(audio!==current)return;sectionPlaybackUI();updateFXCycles();if(!playing||transportDirect)idle();if(transportDirect)sectionFinishPreview();if(!playing)return;pr.value=current.currentTime;ct.textContent=fmt(current.currentTime)};
   current.onended=function(){if(audio!==current||mediaState!=='ready')return;resetEmojiFX();resetEmojiAuto();halt(false,"Конец трека");pr.value=current.duration;ct.textContent=fmt(current.duration);syncControls();showUI()};
   current.onerror=function(){if(audio===current)failMedia()};
   current.onpause=function(){
@@ -5461,6 +5485,7 @@ function transportStarted(
 
   starting=false;
   playing=true;
+  sectionPrevious=current.currentTime;
 
   transportWanted=true;
   transportWaiting=false;
@@ -5911,6 +5936,7 @@ function loop(){
   updateEmojiBands(freqBuf,ac.sampleRate/an.fftSize,Math.max(0,Math.min(250,elapsed)));
   detectImpact(clock,elapsed,admit);
   updateBackdrop(clock,admit);
+  sectionPlaybackUI();
   const bd=bands(freqBuf);
   if(!prevSpec)prevSpec=new Uint8Array(freqBuf);
   let flux=0;
@@ -5943,6 +5969,7 @@ function loop(){
     contourHit:contourEnvelope(clock),
     spectrum:freqBuf,scale:figScaleSm,intensity:ampSm,backdropAlpha:backdropEnvelope,clock
   },true);
+  sectionFinishPreview();
 }
 try{
   var saved=JSON.parse(
@@ -6303,6 +6330,105 @@ if(window.visualViewport){
 
 refreshFXPanelBounds();
 window.addEventListener('resize',function(){updateFXPanelBounds();resize();});
+// Section flash editor: one transport, one pulse renderer, track-time marks.
+var sectionPrevious=null,sectionPulseTime=null;
+let sectionFile=null,sectionKey=null,sectionWave=null,sectionRows=[],sectionPhotoIds=[],sectionAnalysis=null;
+let sectionDraft=null,sectionEdit=-1,sectionPos=0,sectionDrag=null,sectionPreview=null;
+const sectionGap=.34, sectionWindow=8;
+const sectionDialog=document.createElement('dialog');
+sectionDialog.className='ui';sectionDialog.style.cssText='color:white;width:min(92vw,680px);max-height:85vh;overflow:auto;border:1px solid #555;border-radius:12px;padding:12px';
+sectionDialog.innerHTML=`<div>Вспышки по участкам <button id="secClose">Закрыть</button></div><p id="secStatus"></p><canvas id="secOverview" style="width:100%;height:54px;touch-action:none"></canvas><div id="secTime" style="text-align:center;font-family:monospace"></div><canvas id="secDetail" style="width:100%;height:90px;touch-action:none"></canvas><div><button id="secStart">Начало</button> <button id="secEnd">Конец</button> <button id="secNew">Новый</button></div><p id="secBounds"></p><div id="secPhotos" style="display:flex;gap:5px;flex-wrap:wrap"></div><label>Вспышек <input id="secCount" type="number" min="1" max="500" value="3" style="width:65px"></label> <button id="secGenerate">Расставить</button> <button id="secPlay">Прослушать ↻</button> <button id="secSave">Сохранить</button><div id="secList"></div>`;
+document.body.append(sectionDialog);
+const sec=id=>sectionDialog.querySelector('#sec'+id);
+const secStatus=t=>sec('Status').textContent=t;
+const secDuration=()=>Number.isFinite(audio?.duration)?audio.duration:0;
+const secClamp=t=>Math.max(0,Math.min(secDuration(),t));
+async function sectionHash(blob){const bytes=await blob.arrayBuffer();if(!crypto.subtle)throw Error('SHA-256 недоступен');return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');}
+function resetSectionTrack(file){sectionFile=file;sectionKey=null;sectionWave=null;sectionRows=[];sectionAnalysis=null;sectionDraft=null;sectionEdit=-1;sectionPreview=null;sectionPrevious=null;sectionPulseTime=null;if(sectionDialog.open)sectionDialog.close();}
+async function sectionStore(rows){const db=await photoDB;return new Promise((resolve,reject)=>{const tx=db.transaction('photos',rows===undefined?'readonly':'readwrite'),st=tx.objectStore('photos'),req=rows===undefined?st.get('sections:'+sectionKey):st.put(rows,'sections:'+sectionKey);tx.oncomplete=()=>resolve(req.result);tx.onerror=tx.onabort=()=>reject(tx.error);});}
+function sectionBassFilter(sr){
+  // Fourth-order Butterworth highpass and lowpass (two biquads each).
+  const stages=[];
+  for(const [hz,high] of [[30,true],[80,false]])for(const q of [.5411961,1.306563]){
+    const w=2*Math.PI*hz/sr,c=Math.cos(w),a=Math.sin(w)/(2*q),d=1+a;
+    const b=(high?1+c:1-c)/2/d;
+    stages.push({b0:b,b1:high?-2*b:2*b,b2:b,a1:-2*c/d,a2:(1-a)/d,z1:0,z2:0});
+  }
+  return v=>{for(const f of stages){const y=f.b0*v+f.z1;f.z1=f.b1*v-f.a1*y+f.z2;f.z2=f.b2*v-f.a2*y;v=y;}return v;};
+}
+async function prepareSections(){
+  if(sectionAnalysis)return sectionAnalysis;
+  const file=sectionFile,serial=loadSerial;
+  sectionAnalysis=(async()=>{
+    const key=await sectionHash(file);if(serial!==loadSerial)return;
+    if(!ac||ac.state==='closed')throw Error('Для анализа нужен Web Audio');
+    const buf=await ac.decodeAudioData(await file.arrayBuffer());if(serial!==loadSerial)return;
+    const step=Math.max(1,Math.round(buf.sampleRate*.005)),n=Math.ceil(buf.length/step),peaks=new Float32Array(n),attack=new Float32Array(n),channels=Array.from({length:buf.numberOfChannels},(_,i)=>buf.getChannelData(i));
+    // Independent per-channel bandpass; the displayed waveform remains full-band.
+    const filters=channels.map(()=>sectionBassFilter(buf.sampleRate));
+    let floor=0,energy=0;
+    const smooth=1-Math.exp(-step/buf.sampleRate/.025);
+    for(let k=0;k<n;k++){
+      let peak=0,sum=0,num=0;
+      for(let c=0;c<channels.length;c++){
+        const ch=channels[c],filter=filters[c];
+        for(let i=k*step;i<Math.min(ch.length,(k+1)*step);i++){
+          const v=ch[i],bass=filter(v);peak=Math.max(peak,Math.abs(v));sum+=bass*bass;num++;
+        }
+      }
+      energy+=smooth*(sum/Math.max(1,num)-energy);
+      const rms=Math.sqrt(Math.max(0,energy));peaks[k]=peak;
+      attack[k]=Math.max(0,rms-floor);floor=.88*floor+.12*rms;
+      if(k%2048===0){await new Promise(r=>setTimeout(r,0));if(serial!==loadSerial)return;}
+    }
+    sectionKey=key;sectionWave={peaks,attack,dt:step/buf.sampleRate};
+    const stored=await sectionStore();if(serial!==loadSerial)return;sectionRows=Array.isArray(stored)?stored.filter(r=>Number.isFinite(r.start)&&Number.isFinite(r.end)&&r.start>=0&&r.end<=secDuration()+.05&&r.end>r.start&&Array.isArray(r.marks)&&r.marks.every(t=>Number.isFinite(t)&&t>=r.start&&t<r.end)):[];sectionRows.sort((a,b)=>a.start-b.start);
+  })().catch(e=>{if(serial===loadSerial){sectionAnalysis=null;secStatus(e.message||'Ошибка анализа');}throw e;});return sectionAnalysis;
+}
+function sectionNew(){sectionEdit=-1;sectionDraft={start:sectionPos,end:Math.min(secDuration(),sectionPos+2),photo:sectionPhotoIds[0]||'',marks:[]};sec('Count').value=3;sectionRender();}
+function sectionSeek(t){if(!audio)return;sectionPos=secClamp(t);pr.value=sectionPos;pr.oninput();sectionPrevious=null;sectionRender();}
+function sectionRender(){if(!sectionDialog.open)return;const dur=secDuration(),d=sectionDraft;sec('Time').textContent=sectionPos.toFixed(2)+' с / '+dur.toFixed(2);sec('Bounds').textContent=d?`${d.start.toFixed(2)} — ${d.end.toFixed(2)} с · ${d.marks.length} меток`:'';
+  for(const [name,lo,hi] of [['Overview',0,dur],['Detail',sectionPos-sectionWindow/2,sectionPos+sectionWindow/2]]){const cv=sec(name),w=Math.max(1,cv.clientWidth),h=cv.clientHeight||60,ratio=Math.min(2,devicePixelRatio||1);if(cv.width!==Math.round(w*ratio)||cv.height!==Math.round(h*ratio)){cv.width=Math.round(w*ratio);cv.height=Math.round(h*ratio);}const x=cv.getContext('2d');x.setTransform(ratio,0,0,ratio,0,0);x.fillStyle='#10141c';x.fillRect(0,0,w,h);const px=t=>(t-lo)/Math.max(.001,hi-lo)*w;
+    for(const r of [...sectionRows.filter((_,i)=>i!==sectionEdit),...(d?[d]:[])]){x.fillStyle=r===d?'#18586a':'#303c55';x.fillRect(px(r.start),0,px(r.end)-px(r.start),h);}
+    if(sectionWave){const {peaks,dt}=sectionWave;x.strokeStyle='#aab4c1';x.beginPath();for(let i=0;i<w;i++){let a=0;const l=Math.max(0,Math.floor((lo+i/w*(hi-lo))/dt)),r=Math.min(peaks.length,Math.ceil((lo+(i+1)/w*(hi-lo))/dt));for(let j=l;j<r;j++)a=Math.max(a,peaks[j]);x.moveTo(i+.5,h/2-a*h*.46);x.lineTo(i+.5,h/2+a*h*.46);}x.stroke();}
+    for(const r of [...sectionRows.filter((_,i)=>i!==sectionEdit),...(d?[d]:[])]){x.fillStyle='#ffd34a';for(const t of r.marks)x.fillRect(px(t)-1,2,2,h-4);}
+    x.fillStyle='white';x.fillRect(px(sectionPos)-1,0,2,h);
+  }
+}
+function sectionPhotos(){const box=sec('Photos');box.replaceChildren();backdropPhotos.forEach((img,i)=>{const b=document.createElement('button'),cv=document.createElement('canvas');cv.width=64;cv.height=44;cv.getContext('2d').drawImage(img,0,0,64,44);b.append(cv);b.style.border=sectionDraft?.photo===sectionPhotoIds[i]?'2px solid cyan':'1px solid #555';b.onclick=()=>{if(sectionDraft)sectionDraft.photo=sectionPhotoIds[i];sectionPhotos();};box.append(b);});}
+function sectionList(){const box=sec('List');box.replaceChildren();sectionRows.forEach((r,i)=>{const line=document.createElement('div'),edit=document.createElement('button'),del=document.createElement('button');edit.textContent=`${r.start.toFixed(2)}–${r.end.toFixed(2)} · ${r.marks.length} всп.`+(sectionPhotoIds.includes(r.photo)?'':' · нет фото');edit.onclick=()=>{sectionEdit=i;sectionDraft=structuredClone(r);sec('Count').value=r.marks.length;sectionSeek(r.start);sectionPhotos();};del.textContent='Удалить';del.onclick=async()=>{if(!confirm('Удалить участок?'))return;const rows=sectionRows.filter((_,j)=>i!==j);try{await sectionStore(rows);sectionRows=rows;sectionNew();sectionList();}catch(e){secStatus('Не удалось сохранить');}};line.append(edit,del);box.append(line);});}
+function sectionGenerate(){const d=sectionDraft,n=Number(sec('Count').value);if(!d||!sectionWave||!Number.isInteger(n)||n<1||n>500||d.end-d.start<n*sectionGap){secStatus('Увеличьте участок или уменьшите число вспышек');return;}const w=(d.end-d.start)/n,{attack,dt}=sectionWave;d.marks=[];for(let i=0;i<n;i++){const l=d.start+i*w,r=l+w;let best=(l+r)/2,score=.006;const low=Math.max(l,(d.marks.at(-1)??-Infinity)+sectionGap),high=Math.min(r-.0001,d.end-(n-1-i)*sectionGap-.0001);for(let j=Math.ceil(low/dt);j*dt<=high&&j<attack.length;j++){if(attack[j]>score&&attack[j]>=(attack[j-1]||0)&&attack[j]>=(attack[j+1]||0)){score=attack[j];best=j*dt;}}d.marks.push(Math.max(low,Math.min(high,best)));}secStatus('Метки можно сдвигать пальцем');sectionRender();}
+sec('Generate').onclick=sectionGenerate;sec('New').onclick=()=>{sectionNew();sectionPhotos();};
+for(const [name,key] of [['Start','start'],['End','end']])sec(name).onclick=()=>{if(!sectionDraft)return;sectionDraft[key]=sectionPos;sectionDraft.marks=[];sectionRender();};
+sec('Save').onclick=async()=>{const d=sectionDraft,n=Number(sec('Count').value);if(!sectionKey||!d||!sectionPhotoIds.includes(d.photo)||d.end<=d.start||d.marks.length!==n||!n||d.marks.some((t,i)=>t<d.start||t>=d.end||(i&&t-d.marks[i-1]<sectionGap-1e-6))||sectionRows.some((r,i)=>i!==sectionEdit&&d.start<r.end&&d.end>r.start)){secStatus('Проверьте границы, фото, метки и перекрытия');return;}const rows=[...sectionRows.filter((_,i)=>i!==sectionEdit),structuredClone(d)].sort((a,b)=>a.start-b.start);try{await sectionStore(rows);sectionRows=rows;sectionEdit=rows.findIndex(r=>r.start===d.start);secStatus('Сохранено');sectionList();sectionRender();}catch(e){secStatus('Не удалось сохранить');}};
+sec('Overview').onpointerdown=e=>{const r=e.currentTarget.getBoundingClientRect();sectionSeek((e.clientX-r.left)/r.width*secDuration());};
+sec('Detail').onpointerdown=e=>{if(!sectionDraft)return;const cv=e.currentTarget,r=cv.getBoundingClientRect(),t=sectionPos+(e.clientX-r.left-r.width/2)*sectionWindow/r.width;const i=sectionDraft.marks.findIndex(m=>Math.abs(m-t)<sectionWindow*10/r.width);sectionDrag={x:e.clientX,pos:sectionPos,i,mark:sectionDraft.marks[i],was:playing};if(playing)pa.onclick();cv.setPointerCapture(e.pointerId);};
+sec('Detail').onpointermove=e=>{if(!sectionDrag)return;const g=sectionDrag,delta=(e.clientX-g.x)*sectionWindow/e.currentTarget.clientWidth;if(g.i<0)sectionPos=secClamp(g.pos-delta);else{const d=sectionDraft,i=g.i;d.marks[i]=Math.max(i?d.marks[i-1]+sectionGap:d.start,Math.min(i+1<d.marks.length?d.marks[i+1]-sectionGap:d.end-.0001,g.mark+delta));}sectionRender();};
+function sectionFinish(e){if(!sectionDrag)return;const g=sectionDrag;sectionDrag=null;if(g.i<0)sectionSeek(sectionPos);if(g.was)pl.onclick();}
+sec('Detail').onpointerup=sec('Detail').onpointercancel=sectionFinish;
+sec('Play').onclick=()=>{if(sectionPreview){sectionPreview=null;pa.onclick();sec('Play').textContent='Прослушать ↻';return;}if(!sectionDraft||sectionDraft.end<=sectionDraft.start)return;sectionPreview=sectionDraft;sectionSeek(sectionDraft.start);sec('Play').textContent='Стоп';if(!playing)pl.onclick();};
+sec('Close').onclick=()=>sectionDialog.close();sectionDialog.onclose=()=>{if(sectionPreview){sectionPreview=null;pa.onclick();}sectionDrag=null;sec('Play').textContent='Прослушать ↻';};
+function sectionPlaybackUI(){if(!sectionDialog.open||sectionDrag||!audio)return;sectionPos=secClamp(audio.currentTime);sectionRender();}
+function sectionFinishPreview(){
+  if(sectionPreview&&playing&&!sectionDrag&&audio.currentTime>=sectionPreview.end&&sectionPulseTime===null)sectionSeek(sectionPreview.start);
+}
+function updateSectionSchedule(clock){
+  if(!audio||audio.seeking||audio.paused){sectionPrevious=null;return false;}
+  const t=audio.currentTime,prev=sectionPrevious;sectionPrevious=t;
+  const rows=sectionPreview?[sectionPreview]:sectionRows;
+  let latest=-Infinity,photo=-1,inside=false;
+  for(const r of rows){
+    const idx=sectionPhotoIds.indexOf(r.photo);if(idx<0)continue;
+    if(t>=r.start&&t<r.end)inside=true;
+    if(prev===null||t<prev||r.end<=prev||r.start>t)continue;
+    for(const mark of r.marks)if(mark>=r.start&&mark<r.end&&mark>prev&&mark<=t&&mark>latest){latest=mark;photo=idx;}
+  }
+  if(photo>=0){backdrop=backdropPhotos[photo];sectionPulseTime=t;triggerPhotoPulse(clock,.85);}
+  // Preserve a manual pulse across the section boundary; never queue missed frames.
+  return inside||!!sectionPreview||sectionPulseTime!==null;
+}
+document.getElementById('photoSections').onclick=async()=>{if(!sectionFile||!secDuration()){photoUI('Сначала загрузите трек');return;}document.getElementById('photoDialog').close();sectionPos=audio.currentTime;sectionDialog.showModal();sectionNew();sectionPhotos();sectionList();secStatus('Анализ аудио…');try{await prepareSections();if(sectionDialog.open){secStatus('Готово');sectionList();sectionRender();}}catch(e){secStatus(e.message||'Ошибка анализа');}};
+
 var backdropInput=document.getElementById('backdropInput');
 var backdropStatus=document.getElementById('backdropStatus');
 const backdropPick=document.getElementById('backdropPick');
@@ -6337,7 +6463,9 @@ async function chooseBackdrops(files,restore=false){
     const decoded=[];
     for(const file of files){if(id!==photoRevision)return;decoded.push(await decodeBackdrop(file,!restore));}
     if(id!==photoRevision)return;
-    installBackdrops(decoded.map(x=>x.img));photoUI();
+    const ids=await Promise.all(decoded.map(x=>sectionHash(x.blob)));if(id!==photoRevision)return;
+    if(!restore&&sectionRows.some(r=>!ids.includes(r.photo))&&!confirm("Некоторые участки потеряют фото. Продолжить?"))return;
+    sectionPhotoIds=ids;installBackdrops(decoded.map(x=>x.img));photoUI();
     if(!restore)persistPhotos(decoded.map(x=>x.blob),id);
   }catch(e){if(id===photoRevision)photoUI('Не удалось открыть фото');}
 }
@@ -6362,7 +6490,8 @@ function openBackdropMenu(){
   dialog.showModal();
 }
 document.getElementById('photoClear').onclick=()=>{
-  const id=++photoRevision;installBackdrops([]);photoUI();persistPhotos([],id);
+  if(sectionRows.length&&!confirm("Участки без фото будут отключены. Очистить?"))return;
+  sectionPhotoIds=[];const id=++photoRevision;installBackdrops([]);photoUI();persistPhotos([],id);
   document.getElementById('photoDialog').close();
 };
 document.getElementById('photoBrightness').onclick=()=>{
