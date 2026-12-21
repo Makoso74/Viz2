@@ -578,7 +578,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   </form>
 </dialog>
 <dialog id="textDialog" class="ui" style="color:white;border:1px solid #555;border-radius:12px;padding:16px;max-width:90vw">
-  <form id="textForm"><p>Text · до 10 символов</p><input id="textValue" aria-label="Текст" required style="font-size:16px;max-width:100%"><select id="textFont" aria-label="Шрифт"><option value="normal">Обычный</option><option value="bold">Жирный</option><option value="italic">Курсив</option></select><p id="textError" role="status"></p><button type="submit">Сохранить</button> <button type="button" id="textCancel">Отмена</button></form>
+  <form id="textForm"><p>Text · до 10 символов</p><input id="textValue" aria-label="Текст" required style="font-size:16px;max-width:100%"><select id="textFont" aria-label="Шрифт"><option value="normal">Обычный</option><option value="bold">Жирный</option><option value="italic">Курсив</option></select><div style="display:flex;align-items:center;gap:8px;margin-top:10px"><label for="textContourMode">Цвет контура</label><select id="textContourMode"><option value="auto">Авто</option><option value="rgb">RGB</option></select><input id="textContourColor" type="color" class="emojiSwatch" aria-label="RGB контура текста" hidden></div><p id="textError" role="status"></p><button type="submit">Сохранить</button> <button type="button" id="textCancel">Отмена</button></form>
 </dialog>
 <dialog id="photoDialog" class="ui" style="color:white;border:1px solid #555;border-radius:12px;padding:16px">
   <form method="dialog"><p>Фон</p><button type="button" id="photoBrightness">Яркость фото</button> <label for="photoOrder">Порядок </label><select id="photoOrder"><option value="random">Random</option><option value="sequence">Sequence</option></select> <label for="photoFlash">Вспышки </label><select id="photoFlash"><option value="single">Single</option><option value="multi">Multi</option></select> <button type="button" id="photoSections">Вспышки по участкам</button> <button type="button" id="photoClear">Очистить фото</button> <button>Закрыть</button></form>
@@ -2167,7 +2167,7 @@ function drawFXFlow(ctx,r,style,active,textMix=0,depthMix=0){
       ctx.fillStyle='rgba('+rgb+','+alpha+')';
       for(let shellPass=0;shellPass<(contourActive>0?2:1);shellPass++){
       ctx.save();
-      if(shellPass){ctx.globalCompositeOperation="lighter";ctx.globalAlpha*=.45+.55*contourBass;}
+      if(shellPass){ctx.globalCompositeOperation="lighter";ctx.globalAlpha*=.45+.55*contourBass;ctx.fillStyle=contourPaint(rgb,alpha,textMix);}
       ctx.beginPath();
       for(let j=shellPass?count:0;j<(shellPass?count+Math.ceil(contourActive):count);j++){
         const shell=j-count;
@@ -3493,8 +3493,10 @@ const textFrontCount=Math.round(emojiN*.45),textWallEnd=Math.round(emojiN*.80),t
 const textSegments=typeof Intl.Segmenter==='function'?new Intl.Segmenter(undefined,{granularity:'grapheme'}):null;
 function textLength(value){return textSegments?Array.from(textSegments.segment(value)).length:Array.from(value).length;}
 function validFigureText(value){return typeof value==='string'&&value.trim()&&textLength(value)<=10&&!/[\r\n\t]/.test(value);}
-let figureText='NEON DRIVE',figureFont='bold';
-try{const saved=JSON.parse(localStorage.getItem('viz2.text.v1'));if(validFigureText(saved?.text))figureText=saved.text;if(['normal','bold','italic'].includes(saved?.font))figureFont=saved.font;}catch(e){}
+let figureText='NEON DRIVE',figureFont='bold',textContourMode='auto',textContourColor='#ffffff',textContourRGB='255,255,255';
+function setTextContourColor(value){const color=normalizeColor(value);if(color){textContourColor=color;textContourRGB=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)).join(',');}}
+function contourPaint(rgb,alpha,textMix){return 'rgba('+(textMix===1&&textContourMode==='rgb'?textContourRGB:rgb)+','+alpha+')';}
+try{const saved=JSON.parse(localStorage.getItem('viz2.text.v1'));if(validFigureText(saved?.text))figureText=saved.text;if(['normal','bold','italic'].includes(saved?.font))figureFont=saved.font;if(saved?.contourMode==='rgb')textContourMode='rgb';setTextContourColor(saved?.contourColor);}catch(e){}
 let textGeometry=null;
 function makeTextGeometry(text,font){
   const canvas=document.createElement('canvas'),c=canvas.getContext('2d',{willReadFrequently:true});
@@ -4699,7 +4701,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
       const baseCount=emojiCounts[k];
       for(let shellPass=0;shellPass<(contourActive>0?2:1);shellPass++){
       ctx.save();
-      if(shellPass){ctx.globalCompositeOperation="lighter";ctx.globalAlpha*=.45+.55*contourBass;}
+      if(shellPass){ctx.globalCompositeOperation="lighter";ctx.globalAlpha*=.45+.55*contourBass;ctx.fillStyle=contourPaint(rgb,opacity,textMix);}
       ctx.beginPath();
       for(var j=shellPass?baseCount:0;j<(shellPass?baseCount+Math.ceil(contourActive):baseCount);j++){
         const shell=j-baseCount;
@@ -4912,7 +4914,10 @@ function selectManualFigure(kind){
 }
 
 const textDialog=document.getElementById('textDialog'),textValue=document.getElementById('textValue'),textFont=document.getElementById('textFont'),textError=document.getElementById('textError');
-function openTextMenu(){if(textDialog.open)return;textValue.value=figureText;textFont.value=figureFont;textError.textContent='';textDialog.showModal();}
+const textContourModeInput=document.getElementById('textContourMode'),textContourColorInput=document.getElementById('textContourColor');
+function syncTextContourMenu(){textContourColorInput.hidden=textContourModeInput.value!=='rgb';textContourColorInput.style.display=textContourColorInput.hidden?'none':'';}
+textContourModeInput.addEventListener('change',syncTextContourMenu);
+function openTextMenu(){if(textDialog.open)return;textValue.value=figureText;textFont.value=figureFont;textContourModeInput.value=textContourMode;textContourColorInput.value=textContourColor;syncTextContourMenu();textError.textContent='';textDialog.showModal();}
 document.getElementById('textCancel').onclick=()=>textDialog.close();
 document.getElementById('textForm').onsubmit=event=>{
   event.preventDefault();const value=textValue.value,font=textFont.value;
@@ -4922,10 +4927,11 @@ document.getElementById('textForm').onsubmit=event=>{
     figureText=value;figureFont=font;textGeometry=next;
     delete emojiShapes[TEXT_KIND];delete emojiVolumeShapes[TEXT_KIND];delete emojiBoundsCache[TEXT_KIND];delete neonContours[TEXT_KIND];delete spatialLightWeights[TEXT_KIND];
     if(neonSprite?.kind===TEXT_KIND)neonSprite=null;
-    try{localStorage.setItem('viz2.text.v1',JSON.stringify({text:value,font}));}catch(e){}
     if(emojiChoice===TEXT_KIND)emojiSelect(TEXT_KIND,performance.now(),playing&&!transportDirect);
   }
-  textDialog.close();selectManualFigure(TEXT_KIND);
+  textContourMode=textContourModeInput.value==='rgb'?'rgb':'auto';setTextContourColor(textContourColorInput.value);
+  try{localStorage.setItem('viz2.text.v1',JSON.stringify({text:figureText,font:figureFont,contourMode:textContourMode,contourColor:textContourColor}));}catch(e){}
+  textDialog.close();selectManualFigure(TEXT_KIND);if(!playing||transportDirect)idle();
 };
 function syncEmojiAuto(){
   emojiAutoToggle.setAttribute(
