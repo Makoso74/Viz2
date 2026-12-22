@@ -2161,12 +2161,12 @@ function beginContourHalo(r,thick,activation,extent){
   c.setTransform(scale,0,0,scale,size/2-size*2,size/2);
   c.shadowOffsetX=size*2;c.shadowOffsetY=0;c.shadowBlur=Math.max(1,2*sigma*scale);
   c.shadowColor='white';c.strokeStyle='white';c.lineCap=c.lineJoin='round';
-  c.lineWidth=Math.max(1/scale,Math.max(.8,r*.009)*thick+sigma*.65);
+  c.lineWidth=Math.max(1/scale,Math.max(.8,r*.009)*thick+sigma*1.65);
   return {c,bound,scale,extent,activation};
 }
 function addContourHalo(batch,path,strength=1){
   if(!batch)return;
-  batch.c.globalAlpha=Math.min(1,strength*batch.activation*.9);batch.c.stroke(path);
+  batch.c.globalAlpha=Math.min(1,strength*batch.activation*1.35);batch.c.stroke(path);
 }
 function finishContourHalo(ctx,batch){
   if(!batch)return;
