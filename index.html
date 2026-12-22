@@ -2135,7 +2135,7 @@ function particleCoreRGB(rgb){
   return rgb.split(',').map(v=>Math.round(Number(v)*.42+255*.58)).join(',');
 }
 
-function drawFXFlow(ctx,r,style,active,textMix=0,depthMix=0){
+function drawFXFlow(ctx,r,style,active,textMix=0,depthMix=0,smileMix=0){
   const kick=active
     ?fxUnit(fxKick)
     :0;
@@ -2150,7 +2150,7 @@ function drawFXFlow(ctx,r,style,active,textMix=0,depthMix=0){
 
   const dot=fxFlowDot(
     r,style
-  );
+  )*lerp(1,1.35,smileMix);
 
   // Pass 0: fine dispersed particles.
   // Pass 1: compact luminous micro-centers.
@@ -2203,7 +2203,7 @@ function drawFXFlow(ctx,r,style,active,textMix=0,depthMix=0){
 
           const localSpread=
             spread*
-            (.72+.28*depth)*(1-.88*textMix*lerp(i<textRimCount?1:0,i<textBackEnd?1:0,depthMix));
+            (.72+.28*depth)*(1-.88*textMix*lerp(i<textRimCount?1:0,i<textBackEnd?1:0,depthMix))*(1-.70*smileMix);
 
           for(let n=0;n<particles;n++){
             // Preserve both inner and outer particles
@@ -2313,7 +2313,7 @@ function drawFXSpikes(ctx,r,active,style){
     }
   }
 }
-function drawFXAttached(ctx,r,active,panelOpen,textMix=0,depthMix=0){
+function drawFXAttached(ctx,r,active,panelOpen,textMix=0,depthMix=0,smileMix=0){
   if(
     !emojiFX.flow&&
     !emojiFX.arcs&&
@@ -2342,7 +2342,7 @@ function drawFXAttached(ctx,r,active,panelOpen,textMix=0,depthMix=0){
     // FLOW: projected micro-particle clouds.
     if(emojiFX.flow){
       drawFXFlow(
-        ctx,r,style,active,textMix,depthMix
+        ctx,r,style,active,textMix,depthMix,smileMix
       );
     }
 
@@ -3569,7 +3569,7 @@ function buildSmileGeometry(){
       d=smileDistance(x,y);
     }while(d<.006||(wall&&d>.032));
     const p=i*EMOJI_STRIDE,rad=Math.hypot(x,y)/.94;
-    const depth=.12+.29*Math.sqrt(Math.max(0,1-rad*rad));
+    const depth=.76*Math.sqrt(Math.max(0,1-rad*rad));
     const gx=smileDistance(x+.001,y)-smileDistance(x-.001,y);
     const gy=smileDistance(x,y+.001)-smileDistance(x,y-.001);
     const len=Math.hypot(gx,gy)||1;
@@ -3578,7 +3578,7 @@ function buildSmileGeometry(){
     flat[p+4]=(Math.atan2(y,x)+Math.PI)/emojiTau;
     volume.set(flat.subarray(p,p+EMOJI_STRIDE),p);
     volume[p+5]=wall?depth*(2*emojiHash(i+91001)-1):back?depth:-depth;
-    light[i]=wall?1.12:back?.48:.88+.27*Math.max(0,-y)+.22*Math.max(0,1-d/.055);
+    light[i]=wall?.85:back?.32:1.15+.35*Math.max(0,-y)+.24*Math.max(0,1-d/.055);
   }
   emojiVolumeShapes[0]=volume;spatialLightWeights[0]=light;
   return flat;
@@ -4207,7 +4207,7 @@ function emojiVerticalBounds(points){
   return {min,max};
 }
 var emojiFromBounds,emojiToBounds;
-let textMixFrom=0,textMixTo=0;
+let textMixFrom=0,textMixTo=0,smileMixFrom=0,smileMixTo=0;
 const emojiBoundsCache=[];
 const spatialMotionZero=new Float32Array(emojiN*3);
 let spatialMotionFrom=spatialMotionZero,spatialMotionTo=spatialMotionZero;
@@ -4225,6 +4225,7 @@ function emojiSelect(kind,clock,playing){
       spatialLightFrom=spatialLightTo;
       emojiTiltFrom=emojiTiltTo;
       textMixFrom=textMixTo;
+    smileMixFrom=smileMixTo;
       emojiFromBounds=emojiToBounds;
     }else if(f>0){
       const snapshot=emojiMorphSnapshot||(emojiMorphSnapshot={
@@ -4249,6 +4250,7 @@ function emojiSelect(kind,clock,playing){
       emojiVolumeFrom=volume;
       emojiTiltFrom=lerp(emojiTiltFrom,emojiTiltTo,f);
       textMixFrom=lerp(textMixFrom,textMixTo,f);
+      smileMixFrom=lerp(smileMixFrom,smileMixTo,f);
       bounds.min=lerp(emojiFromBounds.min,emojiToBounds.min,f);
       bounds.max=lerp(emojiFromBounds.max,emojiToBounds.max,f);
       emojiFromBounds=bounds;
@@ -4268,6 +4270,7 @@ function emojiSelect(kind,clock,playing){
 
   emojiTiltTo=isGeometry(kind)?1:.30;
   textMixTo=kind===TEXT_KIND?1:0;
+  smileMixTo=kind===0?1:0;
 
   if(!playing||!emojiFrom){
     emojiFrom=emojiTo;
@@ -4278,6 +4281,7 @@ function emojiSelect(kind,clock,playing){
     emojiFromBounds=emojiToBounds;
     emojiTiltFrom=emojiTiltTo;
     textMixFrom=textMixTo;
+    smileMixFrom=smileMixTo;
   }
 }
 function fitFXAbovePanel(ctx,r,size,space,lightMax){
@@ -4332,11 +4336,13 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
     emojiFromBounds=emojiToBounds;
     emojiTiltFrom=emojiTiltTo;
     textMixFrom=textMixTo;
+    smileMixFrom=smileMixTo;
   }
 
   var f=emojiProgress(clock);
   var r=metrics.r;
   const textMix=lerp(textMixFrom,textMixTo,f);
+  const smileMix=lerp(smileMixFrom,smileMixTo,f);
   if(textMix>0)r*=lerp(1,Math.min(1,metrics.fxFitX*.83/Math.max(1,r*1.8)),textMix);
 
   const style=fxStyle();
@@ -4404,9 +4410,9 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
     const turnMix=depthMix*depthMix*(3-2*depthMix);
     const emojiAY=emojiVolumeYaw*turnMix;
 
-    const ax=lerp(lerp(oldAX,emojiAX,faceMix),0,textMix);
+    const ax=lerp(lerp(lerp(oldAX,emojiAX,faceMix),0,textMix),.09*Math.sin(phaseTime*.31)*depthMix,smileMix);
 
-    const ay=lerp(lerp(oldAY,emojiAY,faceMix),(.611*Math.sin(phaseTime*.48))*depthMix,textMix);
+    const ay=lerp(lerp(lerp(oldAY,emojiAY,faceMix),(.611*Math.sin(phaseTime*.48))*depthMix,textMix),(.524*Math.sin(phaseTime*.48))*depthMix,smileMix);
 
     ca=Math.cos(ax);
     sa=Math.sin(ax);
@@ -4436,7 +4442,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   var spectralScale=playing?r*dotAmplitude/100:0;
   var minY=lerp(emojiFromBounds.min,emojiToBounds.min,f);
   var yScale=2/Math.max(.001,lerp(emojiFromBounds.max,emojiToBounds.max,f)-minY);
-  var size=Math.max(.60,r*.0085);
+  var size=Math.max(.60,r*.0085)*lerp(1,1.35,smileMix);
 
   ctx.globalAlpha=1;
   ctx.globalCompositeOperation='lighter';
@@ -4525,7 +4531,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
       spread+=spectralScale*emojiBandAt((y-minY)*yScale-1)*(.025+.225*edge);
     }
     const textAnchor=textMix*lerp(i<textRimCount?1:0,i<textBackEnd?1:0,depthMix);
-    spread*=1-.90*textAnchor;
+    spread*=(1-.90*textAnchor)*(1-.70*smileMix);
     let motionZ=0;
     if(hasMotion){
       const m=i*3;
@@ -4559,7 +4565,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
         const push=r*Math.min(
           .10,
           fxRift*.075*style.kick
-        )*soft*(1-.94*textAnchor);
+        )*soft*(1-.94*textAnchor)*(1-.75*smileMix);
 
         px+=x/d*push;
         py+=y/d*push;
@@ -4734,7 +4740,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   drawFXChroma(ctx,r,size);
   const textRim=textMix===1?(depthMix>.5?getTextGeometry().volumeContour:getTextGeometry().contour):null;
   prepareContour(r,playing?fxUnit(metrics.bass||0):0,textRim);
-  drawFXAttached(ctx,r,playing,Number.isFinite(metrics.fxPanelBottom),textMix,depthMix);
+  drawFXAttached(ctx,r,playing,Number.isFinite(metrics.fxPanelBottom),textMix,depthMix,smileMix);
 
   if(emojiFX.flow)return;
 
@@ -4835,6 +4841,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
         if(shell>=0&&textRim)dot*=Math.max(.5,Math.min(1.5,emojiContourThickness/100));
         dot*=spatialLightFrame[i];
         if(layer===2)dot=Math.max(dot,anchor*Math.max(.48,r*.0038));
+        if(layer===1)dot=Math.max(dot,smileMix*size*.43*(1-.55*emojiRearShade[i]));
         ctx.moveTo(x+dot,y);
         ctx.arc(x,y,dot,0,emojiTau);
       }
