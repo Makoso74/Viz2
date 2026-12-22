@@ -1343,7 +1343,7 @@ function fxChromaticEnvelope(){
 }
 var fxRift=0;
 var fxRiftAngle=0;
-var fxRiftTargetAngle=0;
+var fxRiftAt=-Infinity;
 
 var fxArcCursor=0;
 var fxArcLast=-Infinity;
@@ -1414,7 +1414,7 @@ function resetEmojiFX(){
   fxChromaStrength=0;
   fxImpactStamp=-Infinity;
   fxRiftAngle=0;
-  fxRiftTargetAngle=0;
+  fxRiftAt=-Infinity;
 
   fxTick.fill(0);
   fxTickBase.fill(0);
@@ -1615,45 +1615,15 @@ if(emojiFX.pulse){
 }
 
   if(emojiFX.rift){
-    if(beat){
-      fxRiftTargetAngle=fxHash(
-        Math.floor(time*1000)
-      )*FX_TAU;
+    if(admit&&(freshImpact||beat)){
+      fxRiftAt=time;
+      fxRiftAngle=fxHash(Math.floor(time*1000))*FX_TAU;
     }
-
-    // Shortest angular path.
-    const delta=fxRiftTargetAngle-fxRiftAngle;
-
-    const shortest=Math.atan2(
-      Math.sin(delta),
-      Math.cos(delta)
-    );
-
-    fxRiftAngle+=shortest*
-      (1-Math.exp(-seconds/.12));
-
-    fxRiftAngle-=FX_TAU*Math.floor(
-      fxRiftAngle/FX_TAU
-    );
-
-    // Smooth attack and release.
-    const target=beat?.85:0;
-
-    const tau=target>fxRift
-      ?.035
-      :.22;
-
-    fxRift=lerp(
-      fxRift,
-      target,
-      1-Math.exp(-seconds/tau)
-    );
-
-    if(fxRift<.0001)fxRift=0;
-
+    const age=time-fxRiftAt;
+    fxRift=age<0||age>=.32?0:age<.025?age/.025:
+      Math.pow(1-(age-.025)/.295,2);
   }else{
-    fxRift=0;
-    fxRiftTargetAngle=fxRiftAngle;
+    fxRift=0;fxRiftAt=-Infinity;
   }
 
   if(emojiFX.arcs){
@@ -2149,7 +2119,7 @@ function drawNeonContour(ctx,r,activation,textMix,smileMaskWeight){
         if(d<1)field[yy*n+xx]=Math.max(field[yy*n+xx],1-d);
       }
   }
-  cleanContourField(field,n,smileMaskWeight>.99,textMix===1);
+  cleanContourField(field,n,smileMaskWeight>.99&&fxRift<.05,textMix===1);
   const path=new Path2D(),level=.25;
   // Marching squares preserves disconnected components and holes, unlike a convex hull.
   for(let y=0;y<n-1;y++)for(let x=0;x<n-1;x++){
@@ -3624,13 +3594,23 @@ function getSmileFaceMesh(){
   for(const a of [start,end])ellipse(.61*Math.cos(a),-.085+.61*Math.sin(a),.052,.052);
   return smileFaceMesh=mesh;
 }
+// Three rigid angular sectors share the same displacement in every renderer.
+function riftOffset(x,y,r){
+  if(!emojiFX.rift||fxRift<=.001)return [0,0];
+  const step=FX_TAU/3;
+  const a=fxRiftAngle+Math.floor((Math.atan2(y,x)-fxRiftAngle)/step+.5)*step;
+  const push=r*.28*fxRift;
+  return [Math.cos(a)*push,Math.sin(a)*push];
+}
 function drawSmileFaceMask(ctx,r,ca,sa,cb,sb,weight){
   if(weight<=.001)return;
   const mesh=getSmileFaceMesh();
   ctx.save();ctx.globalCompositeOperation='source-over';
   ctx.globalAlpha=weight;ctx.shadowBlur=0;ctx.fillStyle='#000';ctx.beginPath();
-  const project=([x,y,z])=>{const q=x*sb+z*cb;return [x*cb-z*sb,y*ca-q*sa,y*sa+q*ca];};
+  const project=([x,y,z])=>{const d=riftOffset(x,y,1);x+=d[0];y+=d[1];const q=x*sb+z*cb;return [x*cb-z*sb,y*ca-q*sa,y*sa+q*ca];};
   for(let i=0;i<mesh.length;i+=3){
+    const offsets=mesh.slice(i,i+3).map(p=>riftOffset(p[0],p[1],1));
+    if(offsets.some(d=>Math.hypot(d[0]-offsets[0][0],d[1]-offsets[0][1])>.001))continue;
     const points=[project(mesh[i]),project(mesh[i+1]),project(mesh[i+2])],visible=[];
     for(let j=0;j<3;j++){
       const a=points[j],b=points[(j+1)%3];
@@ -3679,7 +3659,7 @@ function getEyeGeometry(kind){
 function drawContourEyes(ctx,r,activation,depthMix,ca,sa,cb,sb,f){
   if(!contourEyes||!emojiFX.contour||activation<.005)return;
   const paint=contourPaint(ctx,r),thick=emojiContourThickness/100;
-  const project=([x,y,z])=>{z*=depthMix;const q=x*sb+z*cb;return [r*(x*cb-z*sb),r*(y*ca-q*sa),y*sa+q*ca];};
+  const project=([x,y,z])=>{const d=riftOffset(x,y,1);x+=d[0];y+=d[1];z*=depthMix;const q=x*sb+z*cb;return [r*(x*cb-z*sb),r*(y*ca-q*sa),y*sa+q*ca];};
   ctx.save();ctx.globalCompositeOperation='lighter';ctx.lineCap=ctx.lineJoin='round';
   for(const kind of [0,...Object.keys(eyeParts).map(Number)]){
     const shape=emojiShapes[kind];if(!shape)continue;
@@ -3691,13 +3671,14 @@ function drawContourEyes(ctx,r,activation,depthMix,ca,sa,cb,sb,f){
         const [x,y,z]=p,yy=kind===2?(y-.045)/.86:y;
         const nz=Math.min(-.15,z),len=Math.hypot(x,yy,nz)||1;
         const facing=lerp(1,-(yy*sa+(x*sb+nz*cb)*ca)/len,depthMix);
-        return {q:project(p),facing};
+        return {q:project(p),facing,split:riftOffset(x,y,1)};
       });
       let peak=0,pen=false,allVisible=true;
       const count=points.length;
       for(let i=0;i<count-(eye.closed?0:1);i++){
         const a=points[i],b=points[(i+1)%count];
         peak=Math.max(peak,a.facing,b.facing);
+        if(Math.hypot(a.split[0]-b.split[0],a.split[1]-b.split[1])>.001){pen=false;allVisible=false;continue;}
         if(a.facing<=0||b.facing<=0)allVisible=false;
         if(a.facing<=0&&b.facing<=0){pen=false;continue;}
         const edge=()=>{const t=a.facing/(a.facing-b.facing);return [lerp(a.q[0],b.q[0],t),lerp(a.q[1],b.q[1],t)];};
@@ -4554,6 +4535,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   // Manual marks reuse the admitted photo envelope, including its soft-pulse limit.
   const contourActivation=playing&&emojiFX.contour?Math.max(
     contourExpansion(metrics.drive||0,metrics.punch||0,pulseScale),
+    emojiFX.rift?fxRift:0,
     sectionPulseTime!==null?fxUnit(backdropEnvelope/.85):0
   ):0;
 
@@ -4753,27 +4735,8 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
     }
     var px=x*r+nx*spread;
     var py=y*r+ny*spread;
-    if(emojiFX.rift&&fxRift>.001){
-      const d=Math.hypot(x,y);
-
-      if(d>.001){
-        const angle=Math.atan2(y,x);
-
-        const sector=.5+.5*Math.cos(
-          angle*3-fxRiftAngle
-        );
-
-        const soft=sector*sector;
-
-        const push=r*Math.min(
-          .10,
-          fxRift*.075*style.kick
-        )*soft*(1-.94*textAnchor);
-
-        px+=x/d*push;
-        py+=y/d*push;
-      }
-    }
+    const split=riftOffset(x,y,r);
+    px+=split[0];py+=split[1];
     emojiRearShade[i]=0;
 
     if(depthMix>0){
@@ -4825,7 +4788,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
     spatialLightMax=Math.max(spatialLightMax,spatialLightFrame[i]);
     if(contourActivation>=.005){
       const z=depthMix?lerp(lerp(emojiFrom[p+5],emojiTo[p+5],f),lerp(vf[p+5],vt[p+5],f),depthMix)*r+motionZ*r:0;
-      const gx=x*r,gy=y*r;
+      const gx=x*r+split[0],gy=y*r+split[1];
       contourXY[i*2]=depthMix?gx*cb-z*sb:gx;
       contourXY[i*2+1]=depthMix?gy*ca-(gx*sb+z*cb)*sa:gy;
     }
@@ -5380,7 +5343,7 @@ function setFXActive(key,active){
       }
       if(key==='rift'){
         fxRift=0;
-        fxRiftAngle=fxRiftTargetAngle=0;
+        fxRiftAngle=0;fxRiftAt=-Infinity;
       }
   }
 }
