@@ -3684,11 +3684,30 @@ function drawContourEyes(ctx,r,activation,depthMix,ca,sa,cb,sb,f){
   for(const kind of [0,...Object.keys(eyeParts).map(Number)]){
     const shape=emojiShapes[kind];if(!shape)continue;
     const weight=(emojiFrom===shape?1-f:0)+(emojiTo===shape?f:0);if(weight<.005)continue;
-    const facing=lerp(1,fxUnit(cb*ca*4),depthMix);if(facing<.005)continue;
     for(const eye of getEyeGeometry(kind)){
       const path=new Path2D();
-      eye.points.forEach((p,i)=>{const q=project(p);if(i)path.lineTo(q[0],q[1]);else path.moveTo(q[0],q[1]);});if(eye.closed)path.closePath();
-      strokeNeonContour(ctx,path,r,thick,activation,paint,.7*weight*facing);
+      // Local outward normals follow each facial feature, not the head's yaw.
+      const points=eye.points.map(p=>{
+        const [x,y,z]=p,yy=kind===2?(y-.045)/.86:y;
+        const nz=Math.min(-.15,z),len=Math.hypot(x,yy,nz)||1;
+        const facing=lerp(1,-(yy*sa+(x*sb+nz*cb)*ca)/len,depthMix);
+        return {q:project(p),facing};
+      });
+      let peak=0,pen=false,allVisible=true;
+      const count=points.length;
+      for(let i=0;i<count-(eye.closed?0:1);i++){
+        const a=points[i],b=points[(i+1)%count];
+        peak=Math.max(peak,a.facing,b.facing);
+        if(a.facing<=0||b.facing<=0)allVisible=false;
+        if(a.facing<=0&&b.facing<=0){pen=false;continue;}
+        const edge=()=>{const t=a.facing/(a.facing-b.facing);return [lerp(a.q[0],b.q[0],t),lerp(a.q[1],b.q[1],t)];};
+        const start=a.facing>0?a.q:edge(),end=b.facing>0?b.q:edge();
+        if(!pen||a.facing<=0)path.moveTo(start[0],start[1]);
+        path.lineTo(end[0],end[1]);pen=b.facing>0;
+      }
+      if(eye.closed&&allVisible)path.closePath();
+      const v=fxUnit(peak/.25),facing=v*v*(3-2*v);
+      if(facing>=.005)strokeNeonContour(ctx,path,r,thick,activation,paint,.7*weight*facing);
     }
   }
   ctx.restore();
@@ -4532,7 +4551,11 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
 
   const pulseScale=emojiFX.pulse?1+Math.min(.25,fxPulse*.18*style.kick):1;
   r*=pulseScale;
-  const contourActivation=playing&&emojiFX.contour?contourExpansion(metrics.drive||0,metrics.punch||0,pulseScale):0;
+  // Manual marks reuse the admitted photo envelope, including its soft-pulse limit.
+  const contourActivation=playing&&emojiFX.contour?Math.max(
+    contourExpansion(metrics.drive||0,metrics.punch||0,pulseScale),
+    sectionPulseTime!==null?fxUnit(backdropEnvelope/.85):0
+  ):0;
 
   var phaseTime=
     Number.isFinite(metrics.t)
