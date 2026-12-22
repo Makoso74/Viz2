@@ -625,7 +625,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   const fract=v=>v-Math.floor(v);
   const hash=n=>fract(Math.sin(n*127.1+311.7)*43758.5453);
 
-  function drawScene({ctx,w,h,time=0,bass=0,energy=0,hit=0,spectrum,scale=1,intensity=1,backdropAlpha=0,contourHit=0,clock,emojiTime=time}, active) {
+  function drawScene({ctx,w,h,time=0,bass=0,energy=0,hit=0,spectrum,scale=1,intensity=1,backdropAlpha=0,clock,emojiTime=time}, active) {
     if (!ctx || !Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return;
     const s = Math.min(w,h), t = clamp(time,0,1e9);
     const b = unit(bass), e = unit(energy), k = unit(hit);
@@ -1055,11 +1055,6 @@ if(admit&&armed&&low>.001&&relative>threshold&&low>lowValley*1.25&&clock-lastImp
 lowRise=lerp(lowRise,relative,1-Math.exp(-ms/450));lowFloor=lerp(lowFloor,low,1-Math.exp(-ms/350));lowPrev=low;
 }
 function impactEnvelope(clock){return Math.pow(Math.max(0,1-(clock-lastImpact)/impactDuration),2)}
-// Same attack timestamps as the figure jump, shorter light release.
-function contourEnvelope(clock){
-  const fade=stamp=>Math.pow(Math.max(0,Math.min(1,1-(clock-stamp)/100)),2);
-  return Math.max(fade(lastImpact),.5*fade(lastBeat));
-}
 
 var emojiBandLevels=new Float32Array(24);
 function updateEmojiBands(freq,hz,ms){
@@ -2115,10 +2110,16 @@ function cleanContourField(field,n,fillInterior,text){
   field.set(contourScratch);
 }
 let contourMode='auto',contourColor='#36bfff';
-function contourPadding(r){return emojiFX.contour?r*.23+4:0;}
-function drawNeonContour(ctx,r,bass,textMix,depthMix,smileMaskWeight){
-  if(!emojiFX.contour||r<=0)return;
-  const n=contourGridSize,mid=n/2,kick=fxUnit(bass),thick=emojiContourThickness/100;
+function contourPadding(r){return emojiFX.contour?r*.34+4:0;}
+// Use the same radial expansion as the figure, not an independent beat envelope.
+function contourExpansion(drive,punch,pulseScale){
+  const expansion=(1+.075*drive+.115*punch)*pulseScale-1;
+  const t=fxUnit((expansion-.025)/.145);
+  return t*t*(3-2*t);
+}
+function drawNeonContour(ctx,r,activation,textMix,smileMaskWeight){
+  if(!emojiFX.contour||r<=0||activation<.005)return;
+  const n=contourGridSize,mid=n/2,thick=emojiContourThickness/100;
   let extent=r;
   for(let i=0;i<contourXY.length;i++)extent=Math.max(extent,Math.abs(contourXY[i]));
   const cell=extent/(mid-5),field=contourField;
@@ -2156,12 +2157,19 @@ function drawNeonContour(ctx,r,bass,textMix,depthMix,smileMaskWeight){
     paint=gradient;
   }
   ctx.save();ctx.globalCompositeOperation='lighter';ctx.lineCap='round';ctx.lineJoin='round';
-  const width=Math.max(.8,r*.009)*thick*(1+.25*kick);
+  const width=Math.max(.8,r*.009)*thick;
+  // Sample a Gaussian falloff with closely spaced strokes; no hard halo bands.
+  const sigma=r*thick*(.026+.065*activation);
+  const steps=24;
   ctx.strokeStyle=paint;
-  for(const [scale,alpha] of [[22,.025],[16,.045],[11,.075],[7,.13],[3.5,.22],[1.8,.72]]){
-    ctx.lineWidth=width*scale;ctx.globalAlpha=alpha*(.8+.2*kick);ctx.stroke(path);
+  for(let j=steps;j>=1;j--){
+    const outer=3*j/steps,inner=3*(j-1)/steps;
+    ctx.lineWidth=width+2*sigma*outer;
+    ctx.globalAlpha=activation*.78*(Math.exp(-.5*inner*inner)-Math.exp(-.5*outer*outer));
+    ctx.stroke(path);
   }
-  ctx.strokeStyle='#ffffff';ctx.lineWidth=width*.65;ctx.globalAlpha=.75+.25*kick;ctx.stroke(path);ctx.restore();
+  ctx.lineWidth=width*1.8;ctx.globalAlpha=.48*activation;ctx.stroke(path);
+  ctx.strokeStyle='#ffffff';ctx.lineWidth=width*.65;ctx.globalAlpha=.85*activation;ctx.stroke(path);ctx.restore();
 }
 
 // Palette-tinted luminous core, shared by both particle renderers.
@@ -4430,12 +4438,9 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
 
   const style=fxStyle();
 
-  if(emojiFX.pulse){
-    r*=1+Math.min(
-      .25,
-      fxPulse*.18*style.kick
-    );
-  }
+  const pulseScale=emojiFX.pulse?1+Math.min(.25,fxPulse*.18*style.kick):1;
+  r*=pulseScale;
+  const contourActivation=playing&&emojiFX.contour?contourExpansion(metrics.drive||0,metrics.punch||0,pulseScale):0;
 
   var phaseTime=
     Number.isFinite(metrics.t)
@@ -4703,7 +4708,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
     const detail=Math.max(0,light-1);
     spatialLightFrame[i]=light+detail*(1-emojiRearShade[i])*.20*hit;
     spatialLightMax=Math.max(spatialLightMax,spatialLightFrame[i]);
-    if(emojiFX.contour){
+    if(contourActivation>=.005){
       const z=depthMix?lerp(lerp(emojiFrom[p+5],emojiTo[p+5],f),lerp(vf[p+5],vt[p+5],f),depthMix)*r+motionZ*r:0;
       const gx=x*r,gy=y*r;
       contourXY[i*2]=depthMix?gx*cb-z*sb:gx;
@@ -4773,7 +4778,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
     if(fit<1){
       for(let i=0;i<emojiXY.length;i++){
         emojiXY[i]*=fit;
-        if(emojiFX.contour)contourXY[i]*=fit;
+        if(contourActivation>=.005)contourXY[i]*=fit;
       }
 
       r*=fit;
@@ -4831,7 +4836,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   drawFXAttached(ctx,r,playing,Number.isFinite(metrics.fxPanelBottom),textMix,depthMix);
 
   const smileMaskWeight=depthMix*lerp(emojiFrom===emojiShapes[0]?1:0,emojiTo===emojiShapes[0]?1:0,f);
-  if(emojiFX.flow){drawNeonContour(ctx,r,playing?metrics.bass||0:0,textMix,depthMix,smileMaskWeight);drawSmileFaceMask(ctx,r,ca,sa,cb,sb,smileMaskWeight);return;}
+  if(emojiFX.flow){drawNeonContour(ctx,r,contourActivation,textMix,smileMaskWeight);drawSmileFaceMask(ctx,r,ca,sa,cb,sb,smileMaskWeight);return;}
 
   for(var layer=0;layer<3;layer++){
     var opacity=layer===0
@@ -4929,7 +4934,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
       }
     }
   }
-  drawNeonContour(ctx,r,playing?metrics.bass||0:0,textMix,depthMix,smileMaskWeight);
+  drawNeonContour(ctx,r,contourActivation,textMix,smileMaskWeight);
   drawSmileFaceMask(ctx,r,ca,sa,cb,sb,smileMaskWeight);
 }
 for(let kind=0;kind<6;kind++)emojiShape(kind);
@@ -6134,7 +6139,6 @@ function loop(){
   drawScene({
     ctx,w:c.clientWidth,h:c.clientHeight,time:audio.currentTime,bass:bassSm,energy:energySm,
     hit:Math.max(impactEnvelope(clock),Math.max(0,1-(clock-lastBeat)/165)*.5),
-    contourHit:contourEnvelope(clock),
     spectrum:freqBuf,scale:figScaleSm,intensity:ampSm,backdropAlpha:backdropEnvelope,clock
   },true);
   sectionFinishPreview();
