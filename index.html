@@ -2042,13 +2042,15 @@ function fxFlowPadding(r,style,lightMax){
 }
 
 // Projected density isoline: one shared neon outline, no reserve particles.
-const contourGridSize=112, contourField=new Float32Array(contourGridSize**2);
+let contourGridSize=96, contourField=new Float32Array(contourGridSize**2);
 const contourXY=new Float32Array(emojiN*2);
-const contourScratch=new Float32Array(contourField.length);
-const contourVisited=new Uint8Array(contourField.length),contourQueue=new Int32Array(contourField.length);
+let contourScratch=new Float32Array(contourField.length);
+let contourVisited=new Uint8Array(contourField.length),contourQueue=new Int32Array(contourField.length);
+let contourCache=null,contourCost=0;
+const contourSample=new Float32Array(emojiN*2);
 // Fill sampling gaps, but retain substantial silhouette holes (e.g. torus and glyph counters).
 function cleanContourField(field,n,fillInterior,text){
-  const level=.25, radius=text?1:2;
+  const level=.25, radius=text||n<=64?1:2;
   for(let pass=0;pass<2;pass++){
     contourScratch.fill(0);
     for(let y=radius;y<n-radius;y++)for(let x=radius;x<n-radius;x++){
@@ -2103,13 +2105,22 @@ function contourPaint(ctx,extent){
   return paint;
 }
 function drawNeonContour(ctx,r,activation,textMix,smileMaskWeight){
-  if(!emojiFX.contour||r<=0||activation<.005)return;
+  if(!emojiFX.contour||r<=0||activation<.005){contourCache=null;return;}
+  const now=performance.now(),rift=emojiFX.rift?fxRift:0;
+  const cached=contourCache;
+  if(cached&&cached.from===emojiFrom&&cached.to===emojiTo&&cached.text===textMix&&cached.smile===smileMaskWeight&&cached.rift===rift&&now-cached.at<50){
+    let delta=0;
+    for(let i=0;i<contourXY.length;i+=2)delta=Math.max(delta,Math.abs(contourXY[i]-contourSample[i]),Math.abs(contourXY[i+1]-contourSample[i+1]));
+    if(delta<r*.025){strokeNeonContour(ctx,cached.path,r,emojiContourThickness/100,activation,cached.extent);return;}
+  }
+  const target=contourCost>5?64:contourCost>3?Math.min(80,contourGridSize):contourCost<1.5?96:contourGridSize;
+  if(target!==contourGridSize){contourGridSize=target;contourField=new Float32Array(target**2);contourScratch=new Float32Array(target**2);contourVisited=new Uint8Array(target**2);contourQueue=new Int32Array(target**2);}
   const n=contourGridSize,mid=n/2,thick=emojiContourThickness/100;
   let extent=r;
   for(let i=0;i<contourXY.length;i++)extent=Math.max(extent,Math.abs(contourXY[i]));
   const cell=extent/(mid-5),field=contourField;
   field.fill(0);
-  const rad=textMix===1?1.7:2.5;
+  const rad=(textMix===1?1.7:2.5)*n/112;
   for(let i=0;i<emojiN;i++){
     if(textMix!==1&&smileMaskWeight<=.99&&emojiDepth[i]>.35)continue;
     const x=contourXY[i*2]/cell+mid,y=contourXY[i*2+1]/cell+mid;
@@ -2134,23 +2145,39 @@ function drawNeonContour(ctx,r,activation,textMix,smileMaskWeight){
       if((code===5)===((a+b+c+d)/4>=level)){segment(0,1);segment(2,3);}else{segment(0,3);segment(1,2);}
     }
   }
-  const paint=contourPaint(ctx,extent);
-  strokeNeonContour(ctx,path,r,thick,activation,paint);
+  contourSample.set(contourXY);
+  contourCache={path,extent,at:now,from:emojiFrom,to:emojiTo,text:textMix,smile:smileMaskWeight,rift};
+  contourCost=contourCost*.85+(performance.now()-now)*.15;
+  strokeNeonContour(ctx,path,r,thick,activation,extent);
 }
-function strokeNeonContour(ctx,path,r,thick,activation,paint,strength=1){
-  ctx.save();ctx.globalCompositeOperation='lighter';ctx.lineCap='round';ctx.lineJoin='round';
-  const width=Math.max(.8,r*.009)*thick;
-  // Sample a Gaussian falloff with closely spaced strokes; no hard halo bands.
-  const sigma=r*thick*(.026+.065*activation);
-  const steps=24;
-  ctx.strokeStyle=paint;
-  for(let j=steps;j>=1;j--){
-    const outer=3*j/steps,inner=3*(j-1)/steps;
-    ctx.lineWidth=width+2*sigma*outer;
-    ctx.globalAlpha=strength*activation*.78*(Math.exp(-.5*inner*inner)-Math.exp(-.5*outer*outer));
-    ctx.stroke(path);
-  }
-  ctx.restore();
+// One reusable low-resolution shadow-only buffer. No visible source stroke.
+let contourBuffer=null,contourBufferCtx=null;
+function beginContourHalo(r,thick,activation,extent){
+  if(!contourBuffer){contourBuffer=document.createElement('canvas');contourBuffer.width=contourBuffer.height=256;contourBufferCtx=contourBuffer.getContext('2d');}
+  const c=contourBufferCtx;if(!c)return null;
+  const size=contourBuffer.width,sigma=r*thick*(.026+.065*activation);
+  const bound=extent+3*sigma+4,scale=size/(2*bound);
+  c.setTransform(1,0,0,1,0,0);c.globalAlpha=1;c.globalCompositeOperation='source-over';c.shadowColor='transparent';c.clearRect(0,0,size,size);
+  c.setTransform(scale,0,0,scale,size/2-size*2,size/2);
+  c.shadowOffsetX=size*2;c.shadowOffsetY=0;c.shadowBlur=Math.max(1,2*sigma*scale);
+  c.shadowColor='white';c.strokeStyle='white';c.lineCap=c.lineJoin='round';
+  c.lineWidth=Math.max(1/scale,Math.max(.8,r*.009)*thick+sigma*.65);
+  return {c,bound,scale,extent,activation};
+}
+function addContourHalo(batch,path,strength=1){
+  if(!batch)return;
+  batch.c.globalAlpha=Math.min(1,strength*batch.activation*.9);batch.c.stroke(path);
+}
+function finishContourHalo(ctx,batch){
+  if(!batch)return;
+  const {c,bound,scale,extent}=batch,size=contourBuffer.width;
+  c.shadowColor='transparent';c.shadowBlur=0;c.shadowOffsetX=0;c.globalAlpha=1;
+  c.setTransform(scale,0,0,scale,size/2,size/2);c.globalCompositeOperation='source-in';
+  c.fillStyle=contourPaint(c,extent);c.fillRect(-bound,-bound,2*bound,2*bound);
+  ctx.save();ctx.globalCompositeOperation='lighter';ctx.drawImage(contourBuffer,-bound,-bound,2*bound,2*bound);ctx.restore();
+}
+function strokeNeonContour(ctx,path,r,thick,activation,extent){
+  const batch=beginContourHalo(r,thick,activation,extent);addContourHalo(batch,path);finishContourHalo(ctx,batch);
 }
 
 // Palette-tinted luminous core, shared by both particle renderers.
@@ -3658,7 +3685,8 @@ function getEyeGeometry(kind){
 }
 function drawContourEyes(ctx,r,activation,depthMix,ca,sa,cb,sb,f){
   if(!contourEyes||!emojiFX.contour||activation<.005)return;
-  const paint=contourPaint(ctx,r),thick=emojiContourThickness/100;
+  const thick=emojiContourThickness/100;
+  let batch=null;
   const project=([x,y,z])=>{const d=riftOffset(x,y,1);x+=d[0];y+=d[1];z*=depthMix;const q=x*sb+z*cb;return [r*(x*cb-z*sb),r*(y*ca-q*sa),y*sa+q*ca];};
   ctx.save();ctx.globalCompositeOperation='lighter';ctx.lineCap=ctx.lineJoin='round';
   for(const kind of [0,...Object.keys(eyeParts).map(Number)]){
@@ -3688,9 +3716,10 @@ function drawContourEyes(ctx,r,activation,depthMix,ca,sa,cb,sb,f){
       }
       if(eye.closed&&allVisible)path.closePath();
       const v=fxUnit(peak/.25),facing=v*v*(3-2*v);
-      if(facing>=.005)strokeNeonContour(ctx,path,r,thick,activation,paint,.7*weight*facing);
+      if(facing>=.005){if(!batch)batch=beginContourHalo(r,thick,activation,r*2);if(batch)batch.extent=r;addContourHalo(batch,path,.7*weight*facing);}
     }
   }
+  finishContourHalo(ctx,batch);
   ctx.restore();
 }
 function buildSmileFlat(){
