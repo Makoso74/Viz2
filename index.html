@@ -2074,9 +2074,49 @@ function fxFlowPadding(r,style,lightMax){
 // Projected density isoline: one shared neon outline, no reserve particles.
 const contourGridSize=112, contourField=new Float32Array(contourGridSize**2);
 const contourXY=new Float32Array(emojiN*2);
+const contourScratch=new Float32Array(contourField.length);
+const contourVisited=new Uint8Array(contourField.length),contourQueue=new Int32Array(contourField.length);
+// Fill sampling gaps, but retain substantial silhouette holes (e.g. torus and glyph counters).
+function cleanContourField(field,n,fillInterior,text){
+  const level=.25, radius=text?1:2;
+  for(let pass=0;pass<2;pass++){
+    contourScratch.fill(0);
+    for(let y=radius;y<n-radius;y++)for(let x=radius;x<n-radius;x++){
+      let v=pass?1:0;
+      for(let dy=-radius;dy<=radius;dy++)for(let dx=-radius;dx<=radius;dx++){
+        if(dx*dx+dy*dy>radius*radius)continue;
+        const a=field[(y+dy)*n+x+dx];v=pass?Math.min(v,a):Math.max(v,a);
+      }
+      contourScratch[y*n+x]=v;
+    }
+    field.set(contourScratch);
+  }
+  contourVisited.fill(0);
+  for(let start=0;start<field.length;start++){
+    if(contourVisited[start]||field[start]>=level)continue;
+    let head=0,tail=1,exterior=false;contourQueue[0]=start;contourVisited[start]=1;
+    while(head<tail){
+      const i=contourQueue[head++],x=i%n,y=(i/n)|0;
+      if(x===0||y===0||x===n-1||y===n-1)exterior=true;
+      for(let d=0;d<4;d++){
+        if((d===0&&x===0)||(d===1&&x===n-1)||(d===2&&y===0)||(d===3&&y===n-1))continue;
+        const j=i+(d===0?-1:d===1?1:d===2?-n:n);
+        if(!contourVisited[j]&&field[j]<level){contourVisited[j]=1;contourQueue[tail++]=j;}
+      }
+    }
+    if(!exterior&&(fillInterior||tail<(text?12:48)))for(let k=0;k<tail;k++)field[contourQueue[k]]=level+.25;
+  }
+  // Smooth the density field before extracting its isoline.
+  contourScratch.fill(0);
+  for(let y=1;y<n-1;y++)for(let x=1;x<n-1;x++){
+    const i=y*n+x;
+    contourScratch[i]=(4*field[i]+2*(field[i-1]+field[i+1]+field[i-n]+field[i+n])+field[i-n-1]+field[i-n+1]+field[i+n-1]+field[i+n+1])/16;
+  }
+  field.set(contourScratch);
+}
 let contourMode='auto',contourColor='#36bfff';
-function contourPadding(r){return emojiFX.contour?r*.12+4:0;}
-function drawNeonContour(ctx,r,bass,textMix,depthMix){
+function contourPadding(r){return emojiFX.contour?r*.23+4:0;}
+function drawNeonContour(ctx,r,bass,textMix,depthMix,smileMaskWeight){
   if(!emojiFX.contour||r<=0)return;
   const n=contourGridSize,mid=n/2,kick=fxUnit(bass),thick=emojiContourThickness/100;
   let extent=r;
@@ -2085,7 +2125,7 @@ function drawNeonContour(ctx,r,bass,textMix,depthMix){
   field.fill(0);
   const rad=textMix===1?1.7:2.5;
   for(let i=0;i<emojiN;i++){
-    if(textMix!==1&&emojiDepth[i]>.35)continue;
+    if(textMix!==1&&smileMaskWeight<=.99&&emojiDepth[i]>.35)continue;
     const x=contourXY[i*2]/cell+mid,y=contourXY[i*2+1]/cell+mid;
     for(let yy=Math.max(1,Math.floor(y-rad));yy<=Math.min(n-2,Math.ceil(y+rad));yy++)
       for(let xx=Math.max(1,Math.floor(x-rad));xx<=Math.min(n-2,Math.ceil(x+rad));xx++){
@@ -2093,6 +2133,7 @@ function drawNeonContour(ctx,r,bass,textMix,depthMix){
         if(d<1)field[yy*n+xx]=Math.max(field[yy*n+xx],1-d);
       }
   }
+  cleanContourField(field,n,smileMaskWeight>.99,textMix===1);
   const path=new Path2D(),level=.25;
   // Marching squares preserves disconnected components and holes, unlike a convex hull.
   for(let y=0;y<n-1;y++)for(let x=0;x<n-1;x++){
@@ -2117,7 +2158,7 @@ function drawNeonContour(ctx,r,bass,textMix,depthMix){
   ctx.save();ctx.globalCompositeOperation='lighter';ctx.lineCap='round';ctx.lineJoin='round';
   const width=Math.max(.8,r*.009)*thick*(1+.25*kick);
   ctx.strokeStyle=paint;
-  for(const [scale,alpha] of [[9,.055],[6,.10],[3.5,.22],[1.8,.72]]){
+  for(const [scale,alpha] of [[22,.025],[16,.045],[11,.075],[7,.13],[3.5,.22],[1.8,.72]]){
     ctx.lineWidth=width*scale;ctx.globalAlpha=alpha*(.8+.2*kick);ctx.stroke(path);
   }
   ctx.strokeStyle='#ffffff';ctx.lineWidth=width*.65;ctx.globalAlpha=.75+.25*kick;ctx.stroke(path);ctx.restore();
@@ -4790,7 +4831,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   drawFXAttached(ctx,r,playing,Number.isFinite(metrics.fxPanelBottom),textMix,depthMix);
 
   const smileMaskWeight=depthMix*lerp(emojiFrom===emojiShapes[0]?1:0,emojiTo===emojiShapes[0]?1:0,f);
-  if(emojiFX.flow){drawNeonContour(ctx,r,playing?metrics.bass||0:0,textMix,depthMix);drawSmileFaceMask(ctx,r,ca,sa,cb,sb,smileMaskWeight);return;}
+  if(emojiFX.flow){drawNeonContour(ctx,r,playing?metrics.bass||0:0,textMix,depthMix,smileMaskWeight);drawSmileFaceMask(ctx,r,ca,sa,cb,sb,smileMaskWeight);return;}
 
   for(var layer=0;layer<3;layer++){
     var opacity=layer===0
@@ -4888,7 +4929,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
       }
     }
   }
-  drawNeonContour(ctx,r,playing?metrics.bass||0:0,textMix,depthMix);
+  drawNeonContour(ctx,r,playing?metrics.bass||0:0,textMix,depthMix,smileMaskWeight);
   drawSmileFaceMask(ctx,r,ca,sa,cb,sb,smileMaskWeight);
 }
 for(let kind=0;kind<6;kind++)emojiShape(kind);
