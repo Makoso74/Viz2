@@ -696,9 +696,12 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
       if(backdrop&&backdropAlpha>0&&backdropBrightness>0){
         const alpha=clamp(backdropAlpha,0,.85);
         // Preserve the original envelope and smear; adjust only compositing opacity.
-        const photoOpacity=a=>backdropBrightness===25?a:
+        const photoOpacityBase=a=>backdropBrightness===25?a:
           backdropBrightness<25?a*backdropBrightness/25:
           1-Math.pow(1-a,1+(backdropBrightness-25)/100);
+        // Boost only admitted strong manual pulses; preserve the soft-pulse guard and smear.
+        const manualGain=sectionPulseTime!==null&&backdropPulsePeak>sectionSoftPeak?1.5:1;
+        const photoOpacity=a=>Math.min(photoOpacityBase(.85),photoOpacityBase(a)*manualGain);
         // A sharp first frame, then a short directional smear.
         const smearMix=unit((1-alpha/.85)*2.2);
         const smear=Math.min(w,h)*.045*smearMix;
