@@ -572,7 +572,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
       <label>Включён, сек<input id="fxCycleOn" type="number" min="1" max="3600" step="1" required></label>
       <label>Выключен, сек<input id="fxCycleOff" type="number" min="1" max="3600" step="1" required></label>
     </div>
-    <div id="fxArcColorRow" hidden><label style="display:flex;align-items:center;justify-content:space-between">Цвет RGB (сохраняется сразу)<input id="fxArcColor" type="color" aria-label="Цвет молний" style="width:30px;height:26px;padding:1px;border:1px solid #777;border-radius:5px;background:transparent"></label></div>
+    <div id="fxArcColorRow" hidden><select id="fxContourMode" hidden aria-label="Цвет контура"><option value="auto">Авто</option><option value="rgb">RGB</option></select><label style="display:flex;align-items:center;justify-content:space-between">Цвет RGB (сохраняется сразу)<input id="fxArcColor" type="color" aria-label="Цвет молний" style="width:30px;height:26px;padding:1px;border:1px solid #777;border-radius:5px;background:transparent"></label></div>
     <div class="cycleRow"><button type="button" id="fxCycleRemove">Убрать цикл</button><button type="submit">Сохранить</button></div>
     <button type="button" id="fxCycleCancel">Отмена</button>
   </form>
@@ -700,7 +700,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
           backdropBrightness<25?a*backdropBrightness/25:
           1-Math.pow(1-a,1+(backdropBrightness-25)/100);
         // Boost only admitted strong manual pulses; preserve the soft-pulse guard and smear.
-        const manualGain=sectionPulseTime!==null&&backdropPulsePeak>sectionSoftPeak?1.5:1;
+        const manualGain=sectionPulseTime!==null&&backdropPulsePeak>sectionSoftPeak?2.25:1;
         const photoOpacity=a=>Math.min(photoOpacityBase(.85),photoOpacityBase(a)*manualGain);
         // A sharp first frame, then a short directional smear.
         const smearMix=unit((1-alpha/.85)*2.2);
@@ -1135,7 +1135,7 @@ function setting(){
         backdropBrightness:rangeManual["range:photo"]??backdropBrightness,
         neonCount:rangeManual["range:neon2d"]??neonCount,
         neonSize:rangeManual["range:neonSize"]??neonSize,
-        neonColor,arcColor,spikeColor,clipQuality:typeof clipQuality==='number'?clipQuality:480,
+        neonColor,arcColor,spikeColor,contourMode,contourColor,clipQuality:typeof clipQuality==='number'?clipQuality:480,
         emoji3D:fxManual['3d'],
         emojiAuto,
         autoExcludedFigures:[...autoExcludedFigures],
@@ -2071,66 +2071,56 @@ function fxFlowPadding(r,style,lightMax){
     );
 }
 
-// Stable projected shell: each reserve particle owns a fixed source point.
-const contourGridSize=96,contourReserve=1200;
-const contourGrid=new Uint16Array(contourGridSize*contourGridSize);
-const contourSources=new Uint16Array(contourReserve);
-const contourNormals=new Float32Array(contourReserve*2);
-const contourWeight=new Float32Array(contourReserve);
-let contourActive=0,contourSpread=0,contourBass=0,contourWasOn=false;
-{
-  const dense=[];
-  for(let i=0;i<emojiN;i++)if(emojiDepth[i]<=.35)dense.push(i);
-  for(let j=0;j<contourReserve;j++)contourSources[j]=dense[Math.floor(j*dense.length/contourReserve)];
-  // Interleave the reserve across the whole figure at every activation level.
-  const ordered=contourSources.slice();
-  for(let j=0;j<contourReserve;j++)contourSources[j]=ordered[(j*719)%contourReserve];
-}
-function contourPadding(r){
-  return emojiFX.contour?r*.065*Math.max(.5,Math.min(1.5,emojiContourThickness/100))+Math.max(1,r*.025):0;
-}
-const contourDefaultSources=contourSources.slice();
-function prepareContour(r,bass,textEdges=null){
-  if(!emojiFX.contour||r<=0){contourActive=0;contourBass=0;contourWasOn=false;return;}
-  const kick=fxUnit(bass),thickness=Math.max(.5,Math.min(1.5,emojiContourThickness/100));
-  if(textEdges){
-    contourSources.set(textEdges);
-    const blend=contourWasOn?.18:1;
-    contourActive+=(400+800*kick-contourActive)*blend;
-    contourBass+=(kick-contourBass)*blend;
-    contourSpread=0;
-    contourNormals.fill(0);contourWeight.fill(1);
-    contourWasOn=true;
-    return;
-  }
-  contourSources.set(contourDefaultSources);
-  const grid=contourGridSize,mid=grid>>1;
+// Projected density isoline: one shared neon outline, no reserve particles.
+const contourGridSize=112, contourField=new Float32Array(contourGridSize**2);
+const contourXY=new Float32Array(emojiN*2);
+let contourMode='auto',contourColor='#36bfff';
+function contourPadding(r){return emojiFX.contour?r*.12+4:0;}
+function drawNeonContour(ctx,r,bass,textMix,depthMix){
+  if(!emojiFX.contour||r<=0)return;
+  const n=contourGridSize,mid=n/2,kick=fxUnit(bass),thick=emojiContourThickness/100;
   let extent=r;
-  for(let i=0;i<emojiN;i++)extent=Math.max(extent,Math.abs(emojiXY[i*2]),Math.abs(emojiXY[i*2+1]));
-  const cell=Math.max(.5,extent/40,r*.045);
-  contourGrid.fill(0);
+  for(let i=0;i<contourXY.length;i++)extent=Math.max(extent,Math.abs(contourXY[i]));
+  const cell=extent/(mid-5),field=contourField;
+  field.fill(0);
+  const rad=textMix===1?1.7:2.5;
   for(let i=0;i<emojiN;i++){
-    if(emojiDepth[i]>.35)continue;
-    const x=Math.floor(emojiXY[i*2]/cell)+mid,y=Math.floor(emojiXY[i*2+1]/cell)+mid;
-    contourGrid[y*grid+x]++;
+    if(textMix!==1&&emojiDepth[i]>.35)continue;
+    const x=contourXY[i*2]/cell+mid,y=contourXY[i*2+1]/cell+mid;
+    for(let yy=Math.max(1,Math.floor(y-rad));yy<=Math.min(n-2,Math.ceil(y+rad));yy++)
+      for(let xx=Math.max(1,Math.floor(x-rad));xx<=Math.min(n-2,Math.ceil(x+rad));xx++){
+        const d=((xx-x)**2+(yy-y)**2)/(rad*rad);
+        if(d<1)field[yy*n+xx]=Math.max(field[yy*n+xx],1-d);
+      }
   }
-  const blend=contourWasOn?.18:1;
-  contourActive+=(400+800*kick-contourActive)*blend;
-  contourBass+=(kick-contourBass)*blend;
-  contourSpread+=(r*thickness*(.012+.018*kick)-contourSpread)*blend;
-  for(let j=0;j<contourReserve;j++){
-    const i=contourSources[j],p=j*2;
-    const x=Math.floor(emojiXY[i*2]/cell)+mid,y=Math.floor(emojiXY[i*2+1]/cell)+mid;
-    let nx=0,ny=0;
-    for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){
-      if(dx||dy){const w=1/(dx*dx+dy*dy);if(!contourGrid[(y+dy)*grid+x+dx]){nx+=dx*w;ny+=dy*w;}}
+  const path=new Path2D(),level=.25;
+  // Marching squares preserves disconnected components and holes, unlike a convex hull.
+  for(let y=0;y<n-1;y++)for(let x=0;x<n-1;x++){
+    const a=field[y*n+x],b=field[y*n+x+1],c=field[(y+1)*n+x+1],d=field[(y+1)*n+x];
+    const code=(a>=level?1:0)|(b>=level?2:0)|(c>=level?4:0)|(d>=level?8:0);
+    if(code===0||code===15)continue;
+    const q=[];
+    const cross=(u,v,ax,ay,bx,by)=>{if((u>=level)===(v>=level))return;const t=(level-u)/(v-u);q.push([(ax+(bx-ax)*t-mid)*cell,(ay+(by-ay)*t-mid)*cell]);};
+    cross(a,b,x,y,x+1,y);cross(b,c,x+1,y,x+1,y+1);cross(c,d,x+1,y+1,x,y+1);cross(d,a,x,y+1,x,y);
+    const segment=(i,j)=>{path.moveTo(...q[i]);path.lineTo(...q[j]);};
+    if(q.length===2)segment(0,1);else if(q.length===4){
+      if((code===5)===((a+b+c+d)/4>=level)){segment(0,1);segment(2,3);}else{segment(0,3);segment(1,2);}
     }
-    const len=Math.hypot(nx,ny),weight=Math.min(1,len/2);
-    contourNormals[p]+=( (len>.001?nx/len:0)-contourNormals[p])*blend;
-    contourNormals[p+1]+=( (len>.001?ny/len:0)-contourNormals[p+1])*blend;
-    contourWeight[j]+=(weight-contourWeight[j])*blend;
   }
-  contourWasOn=true;
+  let paint=contourColor;
+  if(contourMode==='auto'){
+    const colors=emojiFX.rbw?fxRainbow:emojiFlowColors;
+    const gradient=ctx.createLinearGradient(-extent,-extent,extent,extent);
+    for(let j=0;j<colors.length;j++)gradient.addColorStop(j/Math.max(1,colors.length-1),'rgb('+colors[j]+')');
+    paint=gradient;
+  }
+  ctx.save();ctx.globalCompositeOperation='lighter';ctx.lineCap='round';ctx.lineJoin='round';
+  const width=Math.max(.8,r*.009)*thick*(1+.25*kick);
+  ctx.strokeStyle=paint;
+  for(const [scale,alpha] of [[9,.055],[6,.10],[3.5,.22],[1.8,.72]]){
+    ctx.lineWidth=width*scale;ctx.globalAlpha=alpha*(.8+.2*kick);ctx.stroke(path);
+  }
+  ctx.strokeStyle='#ffffff';ctx.lineWidth=width*.65;ctx.globalAlpha=.75+.25*kick;ctx.stroke(path);ctx.restore();
 }
 
 // Palette-tinted luminous core, shared by both particle renderers.
@@ -2170,16 +2160,12 @@ function drawFXFlow(ctx,r,style,active,textMix=0,depthMix=0){
       ctx.fillStyle='rgba('+rgb+','+alpha+')';
       const edgeRGB=textEdgeRGBActive(textMix);
       for(let paintPass=0;paintPass<(edgeRGB?2:1);paintPass++){
-      for(let shellPass=0;shellPass<(!paintPass&&contourActive>0?2:1);shellPass++){
       ctx.save();
-      if(shellPass){ctx.globalCompositeOperation="lighter";ctx.globalAlpha*=.45+.55*contourBass;ctx.fillStyle=contourPaint(rgb,alpha,textMix);}
-      if(!shellPass)ctx.fillStyle='rgba('+(paintPass?textContourRGB:rgb)+','+alpha+')';
+      ctx.fillStyle='rgba('+(paintPass?textContourRGB:rgb)+','+alpha+')';
       ctx.beginPath();
-      for(let j=shellPass?count:0;j<(shellPass?count+Math.ceil(contourActive):count);j++){
-        const shell=j-count;
-        const i=shell<0?emojiBins[k*emojiN+j]:contourSources[shell];
-        if(shell>=0&&(emojiPointColorBin[i]!==k||contourWeight[shell]<.30))continue;
-        if(shell<0&&edgeRGB&&isTextEdgePoint(i,depthMix)!==Boolean(paintPass))continue;
+      for(let j=0;j<count;j++){
+        const i=emojiBins[k*emojiN+j];
+        if(edgeRGB&&isTextEdgePoint(i,depthMix)!==Boolean(paintPass))continue;
 
         const depth=emojiDepth[i];
 
@@ -2187,9 +2173,7 @@ function drawFXFlow(ctx,r,style,active,textMix=0,depthMix=0){
           emojiRearShade[i]
         );
 
-        const distance=shell<0?0:contourSpread*contourWeight[shell]*(.45+.55*Math.min(1,contourActive-shell));
-        const x=emojiXY[i*2]+(shell<0?0:contourNormals[shell*2]*distance);
-        const y=emojiXY[i*2+1]+(shell<0?0:contourNormals[shell*2+1]*distance);
+        const x=emojiXY[i*2],y=emojiXY[i*2+1];
 
         // Contour points retain dense micro-centers.
         // Peripheral dust remains less concentrated.
@@ -2269,9 +2253,7 @@ function drawFXFlow(ctx,r,style,active,textMix=0,depthMix=0){
       }
 
       ctx.fill();
-      if(shellPass&&contourBass>.01){ctx.globalAlpha*=contourBass;ctx.fill();}
       ctx.restore();
-      }
       }
     }
   }
@@ -3505,7 +3487,6 @@ let figureText='NEON DRIVE',figureFont='bold',textContourMode='auto',textContour
 function setTextContourColor(value){const color=normalizeColor(value);if(color){textContourColor=color;textContourRGB=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)).join(',');}}
 function textEdgeRGBActive(textMix){return textMix===1&&textContourMode==='rgb';}
 function isTextEdgePoint(i,depthMix){return i<(depthMix>.5?textBackEnd:textRimCount);}
-function contourPaint(rgb,alpha,textMix){return 'rgba('+(textMix===1&&textContourMode==='rgb'?textContourRGB:rgb)+','+alpha+')';}
 try{const saved=JSON.parse(localStorage.getItem('viz2.text.v1'));if(validFigureText(saved?.text))figureText=saved.text;if(['normal','bold','italic'].includes(saved?.font))figureFont=saved.font;if(saved?.contourMode==='rgb')textContourMode='rgb';setTextContourColor(saved?.contourColor);}catch(e){}
 let textGeometry=null;
 function makeTextGeometry(text,font){
@@ -3544,13 +3525,7 @@ function makeTextGeometry(text,font){
     volume[p+5]=wall?((q%11+.5)/11*2-1)*depth:back?depth:-depth;
     light[i]=wall?1.05+.30*emojiHash(i+71204):back?.78:frontRim?1.12:.75;
   }
-  const contour=new Uint16Array(contourReserve),volumeContour=new Uint16Array(contourReserve);
-  for(let j=0;j<contourReserve;j++){
-    const k=(j*719)%contourReserve;
-    contour[j]=Math.floor(k*Math.round(emojiN*.55)/contourReserve);
-    volumeContour[j]=k%4===0?textWallEnd+Math.floor((k/4)*(textBackEnd-textWallEnd)/(contourReserve/4)):rim[Math.floor(k*rim.length/contourReserve)];
-  }
-  return {flat,volume,light,path,contour,volumeContour,extent:Math.max((r-l)*scale,(b-t)*scale)/2};
+  return {flat,volume,light,path,extent:Math.max((r-l)*scale,(b-t)*scale)/2};
 }
 function getTextGeometry(){return textGeometry||(textGeometry=makeTextGeometry(figureText,figureFont));}
 // Signed distance to the smile material: positive inside, negative in holes.
@@ -4687,6 +4662,12 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
     const detail=Math.max(0,light-1);
     spatialLightFrame[i]=light+detail*(1-emojiRearShade[i])*.20*hit;
     spatialLightMax=Math.max(spatialLightMax,spatialLightFrame[i]);
+    if(emojiFX.contour){
+      const z=depthMix?lerp(lerp(emojiFrom[p+5],emojiTo[p+5],f),lerp(vf[p+5],vt[p+5],f),depthMix)*r+motionZ*r:0;
+      const gx=x*r,gy=y*r;
+      contourXY[i*2]=depthMix?gx*cb-z*sb:gx;
+      contourXY[i*2+1]=depthMix?gy*ca-(gx*sb+z*cb)*sa:gy;
+    }
     emojiXY[i*2]=px;
     emojiXY[i*2+1]=py;
     if(needsFit){
@@ -4751,6 +4732,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
     if(fit<1){
       for(let i=0;i<emojiXY.length;i++){
         emojiXY[i]*=fit;
+        if(emojiFX.contour)contourXY[i]*=fit;
       }
 
       r*=fit;
@@ -4805,12 +4787,10 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
   }
 
   drawFXChroma(ctx,r,size);
-  const textRim=textMix===1?(depthMix>.5?getTextGeometry().volumeContour:getTextGeometry().contour):null;
-  prepareContour(r,playing?fxUnit(metrics.bass||0):0,textRim);
   drawFXAttached(ctx,r,playing,Number.isFinite(metrics.fxPanelBottom),textMix,depthMix);
 
   const smileMaskWeight=depthMix*lerp(emojiFrom===emojiShapes[0]?1:0,emojiTo===emojiShapes[0]?1:0,f);
-  if(emojiFX.flow){drawSmileFaceMask(ctx,r,ca,sa,cb,sb,smileMaskWeight);return;}
+  if(emojiFX.flow){drawNeonContour(ctx,r,playing?metrics.bass||0:0,textMix,depthMix);drawSmileFaceMask(ctx,r,ca,sa,cb,sb,smileMaskWeight);return;}
 
   for(var layer=0;layer<3;layer++){
     var opacity=layer===0
@@ -4826,16 +4806,12 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
       const baseCount=emojiCounts[k];
       const edgeRGB=textEdgeRGBActive(textMix);
       for(let paintPass=0;paintPass<(edgeRGB?2:1);paintPass++){
-      for(let shellPass=0;shellPass<(!paintPass&&contourActive>0?2:1);shellPass++){
       ctx.save();
-      if(shellPass){ctx.globalCompositeOperation="lighter";ctx.globalAlpha*=.45+.55*contourBass;ctx.fillStyle=contourPaint(rgb,opacity,textMix);}
-      if(!shellPass)ctx.fillStyle='rgba('+(paintPass?textContourRGB:rgb)+','+opacity+')';
+      ctx.fillStyle='rgba('+(paintPass?textContourRGB:rgb)+','+opacity+')';
       ctx.beginPath();
-      for(var j=shellPass?baseCount:0;j<(shellPass?baseCount+Math.ceil(contourActive):baseCount);j++){
-        const shell=j-baseCount;
-        var i=shell<0?emojiBins[k*emojiN+j]:contourSources[shell];
-        if(shell>=0&&(emojiPointColorBin[i]!==k||contourWeight[shell]<.30))continue;
-        if(shell<0&&edgeRGB&&isTextEdgePoint(i,depthMix)!==Boolean(paintPass))continue;
+      for(var j=0;j<baseCount;j++){
+        var i=emojiBins[k*emojiN+j];
+        if(edgeRGB&&isTextEdgePoint(i,depthMix)!==Boolean(paintPass))continue;
         var depth=emojiDepth[i];
 
         // Stable luminous accents inside the dense contour.
@@ -4849,11 +4825,6 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
 
         var x=emojiXY[i*2];
         var y=emojiXY[i*2+1];
-        if(shell>=0){
-          const distance=contourSpread*contourWeight[shell]*(.45+.55*Math.min(1,contourActive-shell));
-          x+=contourNormals[shell*2]*distance;
-          y+=contourNormals[shell*2+1]*distance;
-        }
         var dot;
 
         if(layer===0){
@@ -4906,7 +4877,6 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
 
           dot*=1-soften*rear;
         }
-        if(shell>=0&&textRim)dot*=Math.max(.5,Math.min(1.5,emojiContourThickness/100));
         dot*=spatialLightFrame[i];
         if(layer===2)dot=Math.max(dot,anchor*Math.max(.48,r*.0038));
         ctx.moveTo(x+dot,y);
@@ -4914,12 +4884,11 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
       }
 
       ctx.fill();
-      if(shellPass&&contourBass>.01){ctx.globalAlpha*=contourBass;ctx.fill();}
       ctx.restore();
-      }
       }
     }
   }
+  drawNeonContour(ctx,r,playing?metrics.bass||0:0,textMix,depthMix);
   drawSmileFaceMask(ctx,r,ca,sa,cb,sb,smileMaskWeight);
 }
 for(let kind=0;kind<6;kind++)emojiShape(kind);
@@ -5278,9 +5247,12 @@ function syncFXColor(){
   const key=fxEditButton?.dataset.fx;
   if(key==='arcs')setArcColor(fxArcColor.value);
   else if(key==='spikes')setSpikeColor(fxArcColor.value);
+  else if(key==='contour')contourColor=normalizeColor(fxArcColor.value)||contourColor;
   else return;
-  setting();
+  setting();if(!playing||transportDirect)idle();
 }
+const fxContourMode=document.getElementById('fxContourMode');
+fxContourMode.onchange=()=>{contourMode=fxContourMode.value==='rgb'?'rgb':'auto';fxArcColor.hidden=contourMode==='auto';setting();if(!playing||transportDirect)idle();};
 fxArcColor.addEventListener('input',syncFXColor);
 fxArcColor.addEventListener('change',syncFXColor);
 const fxOn=document.getElementById('fxCycleOn'),fxOff=document.getElementById('fxCycleOff');
@@ -5291,8 +5263,10 @@ function openFXCycle(button){
   if(button.id==='backdropPick'){openBackdropMenu();return;}
   if(fxDialog.open)return;
   fxEditButton=button;
-  fxArcColorRow.hidden=!['arcs','spikes'].includes(button.dataset.fx);
-  if(!fxArcColorRow.hidden){fxArcColor.value=button.dataset.fx==='spikes'?spikeColor:arcColor;fxArcColor.setAttribute('aria-label','Цвет '+button.textContent);}
+  fxArcColorRow.hidden=!['arcs','spikes','contour'].includes(button.dataset.fx);
+  fxContourMode.hidden=button.dataset.fx!=='contour';fxContourMode.value=contourMode;
+  fxArcColor.hidden=button.dataset.fx==='contour'&&contourMode==='auto';
+  if(!fxArcColorRow.hidden){fxArcColor.value=button.dataset.fx==='contour'?contourColor:button.dataset.fx==='spikes'?spikeColor:arcColor;fxArcColor.setAttribute('aria-label','Цвет '+button.textContent);}
   const cycle=fxCycles[cycleKey(button)];
   document.getElementById('fxCycleTitle').textContent='Цикл '+(button.dataset.fx?button.textContent:rangeControls.label());
   fxOn.value=cycle?cycle.on:button.dataset.fx==='spikes'?30:20;fxOff.value=cycle?cycle.off:button.dataset.fx==='spikes'?20:10;
@@ -6145,6 +6119,8 @@ try{
     neonCount=normalizeVisualRange(saved.neonCount,0,30,0,1);
     neonSize=normalizeVisualRange(saved.neonSize,50,200,100,1);
     neonColor=normalizeColor(saved.neonColor)||neonColor;
+    contourMode=saved.contourMode==='rgb'?'rgb':'auto';
+    contourColor=normalizeColor(saved.contourColor)||contourColor;
     setArcColor(saved.arcColor);
     setSpikeColor(saved.spikeColor);
     emoji3D=saved.emoji3D===true;
