@@ -2161,6 +2161,9 @@ function drawNeonContour(ctx,r,activation,textMix,smileMaskWeight){
     }
   }
   const paint=contourPaint(ctx,extent);
+  strokeNeonContour(ctx,path,r,thick,activation,paint);
+}
+function strokeNeonContour(ctx,path,r,thick,activation,paint,strength=1){
   ctx.save();ctx.globalCompositeOperation='lighter';ctx.lineCap='round';ctx.lineJoin='round';
   const width=Math.max(.8,r*.009)*thick;
   // Sample a Gaussian falloff with closely spaced strokes; no hard halo bands.
@@ -2170,11 +2173,11 @@ function drawNeonContour(ctx,r,activation,textMix,smileMaskWeight){
   for(let j=steps;j>=1;j--){
     const outer=3*j/steps,inner=3*(j-1)/steps;
     ctx.lineWidth=width+2*sigma*outer;
-    ctx.globalAlpha=activation*.78*(Math.exp(-.5*inner*inner)-Math.exp(-.5*outer*outer));
+    ctx.globalAlpha=strength*activation*.78*(Math.exp(-.5*inner*inner)-Math.exp(-.5*outer*outer));
     ctx.stroke(path);
   }
-  ctx.lineWidth=width*1.8;ctx.globalAlpha=.48*activation;ctx.stroke(path);
-  ctx.strokeStyle='#ffffff';ctx.lineWidth=width*.65;ctx.globalAlpha=.85*activation;ctx.stroke(path);ctx.restore();
+  ctx.lineWidth=width*1.8;ctx.globalAlpha=.48*activation*strength;ctx.stroke(path);
+  ctx.strokeStyle='#ffffff';ctx.lineWidth=width*.65;ctx.globalAlpha=.85*activation*strength;ctx.stroke(path);ctx.restore();
 }
 
 // Palette-tinted luminous core, shared by both particle renderers.
@@ -3674,7 +3677,7 @@ function drawContourEyes(ctx,r,activation,depthMix,ca,sa,cb,sb,f){
   if(!contourEyes||!emojiFX.contour||activation<.005)return;
   const paint=contourPaint(ctx,r),thick=emojiContourThickness/100;
   const project=([x,y,z])=>{z*=depthMix;const q=x*sb+z*cb;return [r*(x*cb-z*sb),r*(y*ca-q*sa),y*sa+q*ca];};
-  ctx.save();ctx.globalCompositeOperation='lighter';ctx.fillStyle=ctx.strokeStyle=paint;ctx.lineCap=ctx.lineJoin='round';
+  ctx.save();ctx.globalCompositeOperation='lighter';ctx.lineCap=ctx.lineJoin='round';
   for(const kind of [0,...Object.keys(eyeParts).map(Number)]){
     const shape=emojiShapes[kind];if(!shape)continue;
     const weight=(emojiFrom===shape?1-f:0)+(emojiTo===shape?f:0);if(weight<.005)continue;
@@ -3682,11 +3685,7 @@ function drawContourEyes(ctx,r,activation,depthMix,ca,sa,cb,sb,f){
     for(const eye of getEyeGeometry(kind)){
       const path=new Path2D();
       eye.points.forEach((p,i)=>{const q=project(p);if(i)path.lineTo(q[0],q[1]);else path.moveTo(q[0],q[1]);});if(eye.closed)path.closePath();
-      const alpha=.7*activation*weight*facing;
-      const sigma=r*thick*(.026+.065*activation);
-      for(let j=12;j>=1;j--){const a=3*j/12,b=3*(j-1)/12;ctx.lineWidth=2*sigma*a;ctx.globalAlpha=alpha*.65*(Math.exp(-b*b/2)-Math.exp(-a*a/2));ctx.stroke(path);}
-      ctx.globalAlpha=alpha;
-      if(eye.closed)ctx.fill(path);else{ctx.lineWidth=Math.max(1,r*.035);ctx.stroke(path);}
+      strokeNeonContour(ctx,path,r,thick,activation,paint,.7*weight*facing);
     }
   }
   ctx.restore();
