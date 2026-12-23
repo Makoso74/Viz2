@@ -535,7 +535,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 <button id="pl" aria-label="Воспроизвести" disabled>▶</button>
 <button id="pa" aria-label="Пауза" disabled>⏸</button>
 <button id="st" aria-label="Стоп" disabled>■</button>
-<button id="recBtn" type="button" hidden title="Записать клип">Запись</button>
+<button id="recBtn" type="button" hidden title="Записать клип">Запись</button> <button id="recRange" type="button" hidden title="Запись участка">][</button>
 </div>
 <div class="prog"><span class="tm" id="ct">0:00</span><input type="range" aria-label="Позиция воспроизведения" id="pr" disabled min="0" max="100" value="0" step="0.1"><span class="tm" id="du">0:00</span></div>
 </div>
@@ -5548,8 +5548,8 @@ c.addEventListener('keydown', function (e) {
 document.addEventListener('keydown', function (e) {
   if (e.key === 'Escape') showUI();
 });
-fi.onchange=function(e){var file=e.target.files[0];if(file)load(file);fi.value=""};
-fn.onclick=function(){fi.click()};
+fi.onchange=function(e){var file=e.target.files[0];if(file&&!clipSession?.range)load(file);fi.value=""};
+fn.onclick=function(){if(!clipSession?.range)fi.click()};
 
 function syncControls(){var ready=mediaState==='ready';pl.disabled=!ready||playing||starting;pa.disabled=
   !audio||
@@ -5620,8 +5620,8 @@ function makeTransportAudio(serial,position){
   current.onloadedmetadata=current.oncanplay=markReady;
   current.onseeking=()=>{if(audio===current)resetBackdrop();};
   current.onseeked=()=>{if(audio===current)sectionPrevious=current.currentTime;};
-  current.ontimeupdate=function(){if(audio!==current)return;sectionPlaybackUI();updateFXCycles();if(!playing||transportDirect)idle();if(transportDirect)sectionFinishPreview();if(!playing)return;pr.value=current.currentTime;ct.textContent=fmt(current.currentTime)};
-  current.onended=function(){if(audio!==current||mediaState!=='ready')return;if(sectionPreview&&playing&&!sectionDrag&&sectionDialog.open){sectionSeek(sectionPreview.start);playing=false;sectionResume(false);return;}resetEmojiFX();resetEmojiAuto();halt(false,"Конец трека");pr.value=current.duration;ct.textContent=fmt(current.duration);syncControls();showUI()};
+  current.ontimeupdate=function(){if(audio!==current)return;checkClipRange();sectionPlaybackUI();updateFXCycles();if(!playing||transportDirect)idle();if(transportDirect)sectionFinishPreview();if(!playing)return;pr.value=current.currentTime;ct.textContent=fmt(current.currentTime)};
+  current.onended=function(){if(audio!==current||mediaState!=='ready')return;if(rangePreview){rangePreview=null;sec('Play').textContent='Прослушать';}if(sectionPreview&&playing&&!sectionDrag&&sectionDialog.open){sectionSeek(sectionPreview.start);playing=false;sectionResume(false);return;}resetEmojiFX();resetEmojiAuto();halt(false,"Конец трека");pr.value=current.duration;ct.textContent=fmt(current.duration);syncControls();showUI()};
   current.onerror=function(){if(audio===current)failMedia()};
   current.onpause=function(){
     if(
@@ -6124,7 +6124,7 @@ pa.onclick=function(){
   showUI();
 };
 st.onclick=stop;
-pr.oninput=function(){if(audio&&mediaState==='ready'&&audio.readyState>=1){stopClip("Перемотка");audio.currentTime=+pr.value;resetEmojiFX();resetEmojiAuto();resetBeat();resetBackdrop();idle();ct.textContent=fmt(audio.currentTime)}};
+pr.oninput=function(){if(clipSession?.range)return;if(audio&&mediaState==='ready'&&audio.readyState>=1){stopClip("Перемотка");audio.currentTime=+pr.value;resetEmojiFX();resetEmojiAuto();resetBeat();resetBackdrop();idle();ct.textContent=fmt(audio.currentTime)}};
 var fxPanelTop=Infinity;
 
 function updateFXPanelBounds(){
@@ -6261,6 +6261,7 @@ function loop(){
     spectrum:freqBuf,scale:figScaleSm,intensity:ampSm,backdropAlpha:backdropEnvelope,clock
   },true);
   sectionFinishPreview();
+  checkClipRange();
 }
 try{
   var saved=JSON.parse(
@@ -6461,7 +6462,10 @@ function clipElapsed(s){return Math.max(0,((s.pausedAt??performance.now())-s.sta
 var clipBtn=document.getElementById('recBtn');
 var clipSupported=typeof MediaRecorder!=='undefined'&&typeof c.captureStream==='function';
 clipBtn.hidden=!clipSupported;
+const clipRangeBtn=document.getElementById("recRange");clipRangeBtn.hidden=!clipSupported;
 function clipUI(){
+  clipRangeBtn.disabled=!!(clipSession||clipSharing||starting||mediaState!=="ready");
+  if(clipSession?.range){pr.disabled=true;fn.disabled=true;}else{fn.disabled=false;pr.disabled=mediaState!=="ready"||!audio||audio.readyState<1;}
   clipBtn.disabled=clipSharing||starting||!!(clipSession&&(clipSession.stopping||clipSession.launching));
   clipBtn.style.color=clipSession?'#ff5a5a':'';
   clipBtn.textContent=clipSession?((clipSession.stopping||clipSession.launching)?'…':(clipSession.pausedAt!=null?'Ⅱ ':'● ')+fmt(clipElapsed(clipSession))):(clipFile?'Сохранить':'Запись '+clipQuality+'p');
@@ -6500,7 +6504,7 @@ function finishClip(session,failed){
     if(clipFile!==file)return;
     const valid=Number.isFinite(duration)&&duration>0;
     const short=valid&&duration+2<elapsed;
-    const partial=reason!=='Конец трека'||short||(Number.isFinite(expected)&&elapsed+2<expected);
+    const partial=!['Конец трека','Конец участка'].includes(reason)||short||(Number.isFinite(expected)&&elapsed+2<expected);
     if(partial||!valid)clipNotice('Запись: '+reason+'. '+fmt(valid?duration:elapsed)+(valid?'':' (длительность файла не подтверждена)')+(short?' — файл короче времени записи.':'')+'. Клип доступен для сохранения.');
   };
   const timeout=setTimeout(check,4000);
@@ -6531,7 +6535,7 @@ function stopClip(reason='Остановлено вручную'){
     session.watchdog=setTimeout(()=>finishClip(session,true),10000);
   }catch(e){finishClip(session,true);}
 }
-function startClip(event){
+function startClip(event,range=null){
   if(!event?.isTrusted||!clipSupported||clipSession||clipFile||starting||document.hidden)return;
   if(!audio||mediaState!=='ready'){clipNotice('Сначала загрузи аудио.');return;}
   if(transportDirect||transportBroken||!an||!ac||ac.state==='closed'){
@@ -6539,7 +6543,7 @@ function startClip(event){
   }
   const launching=!playing||!transportHealthy(audio,ac);
   if(audio.ended)audio.currentTime=0;
-  const session={node:an,audio,context:ac,launching,chunks:[],started:performance.now(),pausedTotal:0,pausedAt:null,expected:audio.duration-audio.currentTime};
+  const session={node:an,audio,context:ac,launching,chunks:[],started:performance.now(),pausedTotal:0,pausedAt:null,range,expected:range?range.end-range.start:audio.duration-audio.currentTime};
   clipSession=session;
   try{
     session.profile=clipProfiles.find(p=>p.id===clipQuality);
@@ -6646,6 +6650,7 @@ window.addEventListener('resize',function(){updateFXPanelBounds();resize();});
 // Section flash editor: one transport, one pulse renderer, track-time marks.
 var sectionPrevious=null,sectionPulseTime=null;
 let sectionFile=null,sectionKey=null,sectionWave=null,sectionRows=[],sectionPhotoIds=[],sectionAnalysis=null,sectionRestore=null,sectionBusy=false;
+let rangeMode=false,rangeBounds=null,rangePreview=null,rangeLaunching=false;
 let sectionDraft=null,sectionEdit=-1,sectionPos=0,sectionDrag=null,sectionPreview=null;
 const sectionGap=.15, sectionWindow=8;
 // Wall-clock guard survives seeks, loops and pause/resume; only manual photo pulses use it.
@@ -6657,14 +6662,14 @@ function sectionPhotoPeak(clock){
 }
 const sectionDialog=document.createElement('dialog');
 sectionDialog.className='ui';sectionDialog.style.cssText='color:white;width:min(92vw,680px);max-height:85vh;overflow:auto;border:1px solid #555;border-radius:12px;padding:12px';
-sectionDialog.innerHTML=`<div>Вспышки по участкам <button id="secClose">Закрыть</button></div><p id="secStatus"></p><canvas id="secOverview" style="width:100%;height:76px;touch-action:none"></canvas><div id="secTime" style="text-align:center;font-family:monospace"></div><canvas id="secDetail" style="width:100%;height:110px;touch-action:none"></canvas><div><button id="secStart">Начало</button> <button id="secEnd">Конец</button> <button id="secNew">Новый</button></div><p id="secBounds"></p><div id="secPhotos" style="display:flex;gap:5px;flex-wrap:wrap"></div><label>Вспышек <input id="secCount" type="number" min="1" max="500" value="3" style="width:65px"></label> <button id="secGenerate">Расставить</button> <button id="secPlay">Прослушать ↻</button> <button id="secSave">Сохранить</button><div id="secList"></div><button id="secReset">Сброс</button>`;
+sectionDialog.innerHTML=`<div><span id="secTitle">Вспышки по участкам</span> <button id="secClose">Закрыть</button></div><p id="secStatus"></p><canvas id="secOverview" style="width:100%;height:76px;touch-action:none"></canvas><div id="secTime" style="text-align:center;font-family:monospace"></div><canvas id="secDetail" style="width:100%;height:110px;touch-action:none"></canvas><div><button id="secStart">Начало</button> <button id="secEnd">Конец</button> <button id="secNew">Новый</button></div><p id="secBounds"></p><div id="secPhotos" style="display:flex;gap:5px;flex-wrap:wrap"></div><span id="secFlashControls"><label>Вспышек <input id="secCount" type="number" min="1" max="500" value="3" style="width:65px"></label> <button id="secGenerate">Расставить</button> <button id="secSave">Сохранить</button></span> <button id="secPlay">Прослушать ↻</button> <button id="secRecord" hidden>Записать участок</button><div id="secList"></div><button id="secReset">Сброс</button>`;
 document.body.append(sectionDialog);
 const sec=id=>sectionDialog.querySelector('#sec'+id);
 const secStatus=t=>sec('Status').textContent=t;
 const secDuration=()=>Number.isFinite(audio?.duration)?audio.duration:0;
 const secClamp=t=>Math.max(0,Math.min(secDuration(),t));
 async function sectionHash(blob){const bytes=await blob.arrayBuffer();if(!crypto.subtle)throw Error('SHA-256 недоступен');return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');}
-function resetSectionTrack(file){sectionFile=file;sectionKey=null;sectionWave=null;sectionRows=[];sectionAnalysis=null;sectionRestore=null;sectionBusy=false;sectionDraft=null;sectionEdit=-1;sectionPreview=null;sectionPrevious=null;sectionPulseTime=null;if(sectionDialog.open)sectionDialog.close();}
+function resetSectionTrack(file){rangeBounds=null;rangePreview=null;rangeMode=false;sectionFile=file;sectionKey=null;sectionWave=null;sectionRows=[];sectionAnalysis=null;sectionRestore=null;sectionBusy=false;sectionDraft=null;sectionEdit=-1;sectionPreview=null;sectionPrevious=null;sectionPulseTime=null;if(sectionDialog.open)sectionDialog.close();}
 async function sectionStore(rows,key=sectionKey){if(!key)throw Error("Трек не определён");const db=await photoDB;return new Promise((resolve,reject)=>{const tx=db.transaction('photos',rows===undefined?'readonly':'readwrite'),st=tx.objectStore('photos'),req=rows===undefined?st.get('sections:'+key):rows.length?st.put(rows,'sections:'+key):st.delete('sections:'+key);tx.oncomplete=()=>resolve(req.result);tx.onerror=tx.onabort=()=>reject(tx.error);});}
 function sectionBassFilter(sr){
   // Fourth-order Butterworth highpass and lowpass (two biquads each).
@@ -6733,9 +6738,9 @@ function sectionTime(t,precision=0){
 }
 function sectionRender(){
   if(!sectionDialog.open)return;
-  const dur=secDuration(),d=sectionDraft,rows=[...sectionRows.filter((_,i)=>i!==sectionEdit),...(d?[d]:[])];
+  const dur=secDuration(),d=rangeMode?rangeBounds:sectionDraft,rows=rangeMode?(d?[d]:[]):[...sectionRows.filter((_,i)=>i!==sectionEdit),...(d?[d]:[])];
   sec('Time').textContent=sectionTime(sectionPos,3)+' / '+sectionTime(dur,3);
-  sec('Bounds').textContent=d?`${sectionTime(d.start,3)} — ${sectionTime(d.end,3)} · ${d.marks.length} меток`:'';
+  sec('Bounds').textContent=d?`${sectionTime(d.start,3)} — ${sectionTime(d.end,3)} · ${rangeMode?sectionTime(d.end-d.start,3)+' · '+clipQuality+'p · ≈ '+((clipProfiles.find(p=>p.id===clipQuality).rate+clipAudioRate)*(d.end-d.start)/8e6).toFixed(1)+' МБ':d.marks.length+' меток'}`:'';
   for(const [name,lo,hi] of [['Overview',0,dur],['Detail',sectionPos-sectionWindow/2,sectionPos+sectionWindow/2]]){
     const cv=sec(name),w=Math.max(1,cv.clientWidth),height=cv.clientHeight||76,h=height-18,ratio=Math.min(2,devicePixelRatio||1),span=Math.max(.001,hi-lo),px=t=>(t-lo)/span*w;
     if(cv.width!==Math.round(w*ratio)||cv.height!==Math.round(height*ratio)){cv.width=Math.round(w*ratio);cv.height=Math.round(height*ratio);}
@@ -6759,7 +6764,7 @@ function sectionRender(){
       for(const t of [r.start,r.end]){const pos=px(t);if(pos<0||pos>w)continue;x.beginPath();x.moveTo(pos,0);x.lineTo(pos,h);x.stroke();}
       x.setLineDash([]);
     }
-    if(d&&detail&&d.end>d.start){
+    if(d&&(detail||rangeMode)&&d.end>d.start){
       x.font='bold 9px sans-serif';x.textBaseline='top';
       const labels=[[d.start,'НАЧАЛО'],[d.end,'КОНЕЦ']];
       let previousRight=-Infinity;
@@ -6785,12 +6790,12 @@ function sectionPhotos(){const box=sec('Photos');box.replaceChildren();backdropP
 function sectionList(){const box=sec('List');box.replaceChildren();sectionRows.forEach((r,i)=>{const line=document.createElement('div'),edit=document.createElement('button'),del=document.createElement('button');edit.textContent=`${r.start.toFixed(2)}–${r.end.toFixed(2)} · ${r.marks.length} всп.`+(sectionPhotoIds.includes(r.photo)?'':' · нет фото');edit.onclick=()=>{if(sectionBusy)return;sectionEdit=i;sectionDraft=structuredClone(r);sec('Count').value=r.marks.length;sectionSeek(r.start);sectionPhotos();};del.textContent='Удалить';del.onclick=async()=>{if(!confirm('Удалить участок?'))return;const rows=sectionRows.filter((_,j)=>i!==j);await commitSections(rows,()=>{sectionNew();sectionPhotos();});};line.append(edit,del);box.append(line);});}
 function sectionGenerate(){if(sectionBusy)return;const d=sectionDraft,n=Number(sec('Count').value);if(!d||!sectionWave||!Number.isInteger(n)||n<1||n>500||d.end-d.start<n*sectionGap){secStatus('Увеличьте участок или уменьшите число вспышек');return;}const w=(d.end-d.start)/n,{attack,dt}=sectionWave;d.marks=[];for(let i=0;i<n;i++){const l=d.start+i*w,r=l+w;let best=(l+r)/2,score=.006;const low=Math.max(l,(d.marks.at(-1)??-Infinity)+sectionGap),high=Math.min(r-.0001,d.end-(n-1-i)*sectionGap-.0001);for(let j=Math.ceil(low/dt);j*dt<=high&&j<attack.length;j++){if(attack[j]>score&&attack[j]>=(attack[j-1]||0)&&attack[j]>=(attack[j+1]||0)){score=attack[j];best=j*dt;}}d.marks.push(Math.max(low,Math.min(high,best)));}secStatus('Метки можно сдвигать пальцем');sectionRender();}
 sec('Generate').onclick=sectionGenerate;sec('New').onclick=()=>{if(sectionBusy)return;sectionNew();sectionPhotos();};
-for(const [name,key] of [['Start','start'],['End','end']])sec(name).onclick=()=>{if(sectionBusy||!sectionDraft)return;sectionDraft[key]=sectionPos;sectionDraft.marks=[];sectionRender();};
+for(const [name,key] of [['Start','start'],['End','end']])sec(name).onclick=()=>{if(rangeMode){setRangeBound(key,sectionPos);return;}if(sectionBusy||!sectionDraft)return;sectionDraft[key]=sectionPos;sectionDraft.marks=[];sectionRender();};
 sec('Save').onclick=async()=>{const d=sectionDraft,n=Number(sec('Count').value);if(sectionBusy||!sectionKey||!sectionWave||!d||!sectionPhotoIds.includes(d.photo)||d.end<=d.start||d.marks.length!==n||!n||d.marks.some((t,i)=>t<d.start||t>=d.end||(i&&t-d.marks[i-1]<sectionGap-1e-6))||sectionRows.some((r,i)=>i!==sectionEdit&&d.start<r.end&&d.end>r.start)){secStatus('Проверьте границы, фото, метки и перекрытия');return;}const rows=[...sectionRows.filter((_,i)=>i!==sectionEdit),structuredClone(d)].sort((a,b)=>a.start-b.start);await commitSections(rows,()=>{if(sectionDraft===d)sectionEdit=rows.findIndex(r=>r.start===d.start);secStatus('Сохранено');});};
 sec('Reset').onclick=async()=>{if(sectionBusy||!sectionKey||!confirm('Удалить все участки и ручные вспышки этого трека?'))return;await commitSections([],()=>{if(sectionPreview){sectionPreview=null;pa.onclick();sec('Play').textContent='Прослушать ↻';}sectionPrevious=null;sectionPulseTime=null;sectionNew();sectionPhotos();secStatus('Разметка сброшена');});};
-sec('Overview').onpointerdown=e=>{const r=e.currentTarget.getBoundingClientRect();sectionSeek((e.clientX-r.left)/r.width*secDuration());};
-sec('Detail').onpointerdown=e=>{if(sectionBusy||!sectionDraft)return;const cv=e.currentTarget,r=cv.getBoundingClientRect(),t=sectionPos+(e.clientX-r.left-r.width/2)*sectionWindow/r.width;let i=-1,dist=sectionWindow*10/r.width;sectionDraft.marks.forEach((m,j)=>{const d=Math.abs(m-t);if(d<dist){dist=d;i=j;}});sectionDrag={x:e.clientX,pos:sectionPos,i,mark:sectionDraft.marks[i],was:playing};if(playing)pa.onclick();cv.setPointerCapture(e.pointerId);};
-sec('Detail').onpointermove=e=>{if(!sectionDrag)return;const g=sectionDrag,delta=(e.clientX-g.x)*sectionWindow/e.currentTarget.clientWidth;if(g.i<0)sectionPos=secClamp(g.pos-delta);else{const d=sectionDraft,i=g.i;d.marks[i]=Math.max(i?d.marks[i-1]+sectionGap:d.start,Math.min(i+1<d.marks.length?d.marks[i+1]-sectionGap:d.end-.0001,g.mark+delta));}sectionRender();};
+sec('Overview').onpointerdown=e=>{if(rangeMode){rangePointerDown(e,false);return;}const r=e.currentTarget.getBoundingClientRect();sectionSeek((e.clientX-r.left)/r.width*secDuration());};
+sec('Detail').onpointerdown=e=>{if(rangeMode){rangePointerDown(e,true);return;}if(sectionBusy||!sectionDraft)return;const cv=e.currentTarget,r=cv.getBoundingClientRect(),t=sectionPos+(e.clientX-r.left-r.width/2)*sectionWindow/r.width;let i=-1,dist=sectionWindow*10/r.width;sectionDraft.marks.forEach((m,j)=>{const d=Math.abs(m-t);if(d<dist){dist=d;i=j;}});sectionDrag={x:e.clientX,pos:sectionPos,i,mark:sectionDraft.marks[i],was:playing};if(playing)pa.onclick();cv.setPointerCapture(e.pointerId);};
+sec('Detail').onpointermove=e=>{if(rangeMode){rangePointerMove(e);return;}if(!sectionDrag)return;const g=sectionDrag,delta=(e.clientX-g.x)*sectionWindow/e.currentTarget.clientWidth;if(g.i<0)sectionPos=secClamp(g.pos-delta);else{const d=sectionDraft,i=g.i;d.marks[i]=Math.max(i?d.marks[i-1]+sectionGap:d.start,Math.min(i+1<d.marks.length?d.marks[i+1]-sectionGap:d.end-.0001,g.mark+delta));}sectionRender();};
 async function sectionResume(trusted){
   const preview=sectionPreview;
   if(trusted)transportRecoveryUsed=false;
@@ -6801,20 +6806,106 @@ async function sectionResume(trusted){
   if(preview&&!playing){sectionPreview=null;sec('Play').textContent='Прослушать ↻';secStatus('Не удалось возобновить звук');}
   else if(preview)sec('Play').textContent='Стоп';
 }
-function sectionFinish(e){if(!sectionDrag)return;const g=sectionDrag;sectionDrag=null;if(g.i<0)sectionSeek(sectionPos);if(g.was&&e.isTrusted)sectionResume(true);else if(g.was&&sectionPreview){sectionPreview=null;sec('Play').textContent='Прослушать ↻';}}
+function sectionFinish(e){if(rangeMode){rangePointerUp(e);return;}if(!sectionDrag)return;const g=sectionDrag;sectionDrag=null;if(g.i<0)sectionSeek(sectionPos);if(g.was&&e.isTrusted)sectionResume(true);else if(g.was&&sectionPreview){sectionPreview=null;sec('Play').textContent='Прослушать ↻';}}
 sec('Detail').onpointerup=sec('Detail').onpointercancel=sectionFinish;
 sec('Play').onclick=e=>{
   if(!e.isTrusted)return;
+  if(rangeMode){playRange(e);return;}
   if(sectionPreview){sectionPreview=null;pa.onclick();sec('Play').textContent='Прослушать ↻';return;}
   if(starting||!audio||mediaState!=='ready'||!sectionDraft||sectionDraft.end<=sectionDraft.start)return;
   sectionPreview=sectionDraft;sectionSeek(sectionDraft.start);
   if(playing)sec('Play').textContent='Стоп';else sectionResume(true);
 };
-sec('Close').onclick=()=>sectionDialog.close();sectionDialog.onclose=()=>{if(sectionPreview){sectionPreview=null;pa.onclick();}sectionDrag=null;sec('Play').textContent='Прослушать ↻';};
+sec('Close').onclick=()=>sectionDialog.close();sectionDialog.onclose=()=>{if(rangePreview){rangePreview=null;pa.onclick();}if(sectionPreview){sectionPreview=null;pa.onclick();}sectionDrag=null;sec('Play').textContent=rangeMode?'Прослушать':'Прослушать ↻';};
 function sectionPlaybackUI(){if(!sectionDialog.open||sectionDrag||!audio)return;sectionPos=secClamp(audio.currentTime);sectionRender();}
 function sectionFinishPreview(){
+  if(rangePreview&&playing&&audio.currentTime>=rangePreview.end){rangePreview=null;pa.onclick();sec("Play").textContent="Прослушать";return;}
   if(sectionPreview&&playing&&!sectionDrag&&audio.currentTime>=sectionPreview.end&&sectionPulseTime===null)sectionSeek(sectionPreview.start);
 }
+
+// Recording range uses the same waveform, cursor and transport as flash sections.
+function setRangeMode(value){
+  rangeMode=value;sec('Title').textContent=value?'Запись участка':'Вспышки по участкам';
+  for(const id of ['New','Photos','FlashControls','List','Reset'])sec(id).hidden=value;
+  sec('Photos').style.display=value?'none':'flex';sec('Record').hidden=!value;
+  sec('Play').textContent=value?'Прослушать':'Прослушать ↻';
+}
+function validRange(d){return !!d&&Number.isFinite(d.start)&&Number.isFinite(d.end)&&d.start>=0&&d.end<=secDuration()&&d.end-d.start>=.099999;}
+async function rangeStore(value,key=sectionKey){
+  if(!key)return;const db=await photoDB;
+  return new Promise((resolve,reject)=>{const tx=db.transaction('photos',value===undefined?'readonly':'readwrite'),st=tx.objectStore('photos'),req=value===undefined?st.get('record-range:'+key):st.put({start:value.start,end:value.end},'record-range:'+key);tx.oncomplete=()=>resolve(req.result);tx.onerror=tx.onabort=()=>reject(tx.error);});
+}
+function persistRange(){if(validRange(rangeBounds))rangeStore(rangeBounds).catch(()=>secStatus('Не удалось сохранить границы'));}
+function setRangeBound(key,t,save=true){
+  if(!rangeBounds||rangeLaunching)return;
+  if(rangePreview){rangePreview=null;pa.onclick();sec('Play').textContent='Прослушать';}
+  rangeBounds[key]=key==='start'?Math.max(0,Math.min(rangeBounds.end-.1,t)):Math.min(secDuration(),Math.max(rangeBounds.start+.1,t));
+  sectionRender();if(save)persistRange();
+}
+function rangePointerDown(e,detail){
+  if(!rangeBounds||rangeLaunching||sectionDrag)return;
+  const cv=e.currentTarget,r=cv.getBoundingClientRect(),span=detail?sectionWindow:secDuration(),lo=detail?sectionPos-span/2:0,t=lo+(e.clientX-r.left)/r.width*span;
+  let key=null,dist=span*14/r.width;
+  for(const k of ['start','end'])if(Math.abs(rangeBounds[k]-t)<dist){key=k;dist=Math.abs(rangeBounds[k]-t);}
+  if(rangePreview){rangePreview=null;pa.onclick();sec('Play').textContent='Прослушать';}
+  if(playing||starting)pa.onclick();
+  sectionDrag={pointer:e.pointerId,x:e.clientX,pos:sectionPos,key,mark:key?rangeBounds[key]:0,span,detail};
+  if(!key&&!detail){sectionPos=secClamp(t);sectionRender();}
+  cv.setPointerCapture(e.pointerId);
+}
+function rangePointerMove(e){
+  const g=sectionDrag;if(!g||g.pointer!==e.pointerId)return;
+  const delta=(e.clientX-g.x)*g.span/e.currentTarget.clientWidth;
+  if(g.key)setRangeBound(g.key,g.mark+delta,false);
+  else{sectionPos=secClamp(g.detail?g.pos-delta:(e.clientX-e.currentTarget.getBoundingClientRect().left)/e.currentTarget.clientWidth*g.span);sectionRender();}
+}
+function rangePointerUp(e){const g=sectionDrag;if(!g||g.pointer!==e.pointerId)return;sectionDrag=null;if(g.key)persistRange();else sectionSeek(sectionPos);}
+sec('Overview').onpointermove=e=>{if(rangeMode)rangePointerMove(e);};
+sec('Overview').onpointerup=sec('Overview').onpointercancel=e=>{if(rangeMode)rangePointerUp(e);};
+async function playRange(e){
+  if(!e.isTrusted||rangeLaunching||starting||!validRange(rangeBounds))return;
+  if(rangePreview){rangePreview=null;pa.onclick();sec('Play').textContent='Прослушать';return;}
+  rangePreview={...rangeBounds};sectionSeek(rangePreview.start);sec('Play').textContent='Стоп';
+  if(!playing){transportRecoveryUsed=false;await startTransport(true,false);if(!playing){rangePreview=null;sec('Play').textContent='Прослушать';}}
+}
+function checkClipRange(){
+  const s=clipSession;if(!s?.range||s.stopping||s.launching||audio!==s.audio||audio.seeking)return;
+  if(audio.currentTime>=s.range.end){
+    const current=s.audio,end=s.range.end;
+    current.pause();
+    halt(false,'Конец участка');
+    current.currentTime=end;
+    sectionPrevious=null;pr.value=end;ct.textContent=fmt(end);
+    syncControls();showUI();
+  }
+}
+function waitRangeSeek(current){
+  if(!current.seeking)return Promise.resolve(true);
+  return new Promise(resolve=>{let timer;const done=ok=>{clearTimeout(timer);current.removeEventListener('seeked',seeked);resolve(ok);};const seeked=()=>done(true);current.addEventListener('seeked',seeked);timer=setTimeout(()=>done(false),3000);});
+}
+sec('Record').onclick=async e=>{
+  if(!e.isTrusted||rangeLaunching||clipSession||clipSharing||starting||!validRange(rangeBounds))return;
+  if(clipFile){secStatus('Сначала сохраните клип и удалите его долгим нажатием REC');return;}
+  const range={start:rangeBounds.start,end:rangeBounds.end},current=audio,serial=loadSerial;
+  rangeLaunching=true;sec('Record').disabled=true;
+  try{
+    rangePreview=null;if(playing||starting)pa.onclick();sectionSeek(range.start);
+    if(!await waitRangeSeek(current)||audio!==current||serial!==loadSerial||!sectionDialog.open){secStatus('Перемотка не завершена');return;}
+    persistRange();sectionDialog.close();startClip(e,range);
+  }finally{rangeLaunching=false;sec('Record').disabled=false;}
+};
+clipRangeBtn.onclick=async()=>{
+  if(clipSession||clipSharing||starting||sectionDialog.open||!sectionFile||secDuration()<.1)return;
+  if(clipFile){clipNotice('Сначала сохраните клип и удалите его долгим нажатием REC.');return;}
+  if(playing)pa.onclick();setRangeMode(true);sectionPos=audio.currentTime;
+  const serial=loadSerial;rangeBounds={start:Math.min(sectionPos,secDuration()-.1),end:secDuration(),marks:[]};
+  sectionDialog.showModal();sectionRender();secStatus('Анализ аудио…');sec('Record').disabled=true;
+  try{await prepareSections();const stored=await rangeStore(undefined);if(serial!==loadSerial||!rangeMode||!sectionDialog.open)return;
+    if(validRange(stored))rangeBounds={...stored,marks:[]};sectionRender();secStatus('Готово');
+  }catch(e){if(serial===loadSerial)secStatus(e.message||'Ошибка анализа');}
+  finally{sec('Record').disabled=false;}
+};
+
 function updateSectionSchedule(clock){
   if(!audio||audio.seeking||audio.paused){sectionPrevious=null;return false;}
   const t=audio.currentTime,prev=sectionPrevious;sectionPrevious=t;
@@ -6833,7 +6924,7 @@ function updateSectionSchedule(clock){
   // Preserve a manual pulse across the section boundary; never queue missed frames.
   return inside||!!sectionPreview||sectionPulseTime!==null;
 }
-document.getElementById('photoSections').onclick=async()=>{if(sectionBusy)return;if(!sectionFile||!secDuration()){photoUI('Сначала загрузите трек');return;}document.getElementById('photoDialog').close();sectionPos=audio.currentTime;sectionDialog.showModal();sectionNew();sectionPhotos();sectionList();secStatus('Анализ аудио…');const serial=loadSerial;try{await prepareSections();if(serial===loadSerial&&sectionDialog.open){secStatus('Готово');sectionList();sectionRender();}}catch(e){if(serial===loadSerial)secStatus(e.message||'Ошибка анализа');}};
+document.getElementById('photoSections').onclick=async()=>{if(sectionBusy||clipSession)return;setRangeMode(false);if(!sectionFile||!secDuration()){photoUI('Сначала загрузите трек');return;}document.getElementById('photoDialog').close();sectionPos=audio.currentTime;sectionDialog.showModal();sectionNew();sectionPhotos();sectionList();secStatus('Анализ аудио…');const serial=loadSerial;try{await prepareSections();if(serial===loadSerial&&sectionDialog.open){secStatus('Готово');sectionList();sectionRender();}}catch(e){if(serial===loadSerial)secStatus(e.message||'Ошибка анализа');}};
 
 var backdropInput=document.getElementById('backdropInput');
 var backdropStatus=document.getElementById('backdropStatus');
