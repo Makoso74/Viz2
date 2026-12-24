@@ -4032,15 +4032,15 @@ function drawNeonCopies(ctx,w,h,clock,punch,cx,cy,centralRadius,spectrum){
     ctx.globalAlpha=.92+.08*Math.max(0,Math.min(1,punch));
     const equalizer=neonMotion==='eq',count=neonCopies.length;
     const hz=equalizer&&ac&&an?ac.sampleRate/an.fftSize:0;
-    const slot=w/count, bottom=h-3, top=Math.max(h*.75,cy+centralRadius+4);
+    const left=w*.05,right=w*.15,slot=(w-left-right)/Math.max(1,count),bottom=h*.76,top=Math.max(h*.60,cy+centralRadius+4);
     for(let i=0;i<count;i++){
       const p=neonCopies[i];
       if(equalizer){
-        const side=Math.max(0,Math.min(base*sprite.span,slot*.86,h*.25*.55));
+        const side=Math.max(0,Math.min(base*sprite.span,slot*.86,h*.25*.55,Math.max(0,bottom-top)));
         const target=neonBandLevel(spectrum,hz,i,count);
         const jump=neonAccentJump(p,target,now,dt,!!spectrum&&hz>0&&target>0,i+':'+count+':'+hz);
         if(side<=0||bottom-top<side)continue;
-        const x=slot*(i+.5),floor=bottom-side/2;
+        const x=left+slot*(i+.5),floor=bottom-side/2;
         p.x=x;p.y=floor-jump*Math.max(0,bottom-top-side);
         p.r=side/sprite.span;
         ctx.drawImage(sprite.canvas,p.x-side/2,p.y-side/2,side,side);
