@@ -30,7 +30,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:12px;heigh
 button{background:#12121c;border:1px solid #2a2a3a;color:#b0b0d0;font-size:11px;padding:5px 9px;border-radius:5px}
 button:disabled{opacity:.3}
 html,body,#c{background:#020206}
-.ui{background:rgba(6,8,16,.87);backdrop-filter:blur(12px)}
+.ui{background:rgba(6,8,16,.20)}
 .ui.hide{visibility:hidden}
 button,.btn{font:600 13px system-ui;padding:8px 14px;border-radius:8px;border:1px solid #38415b;color:#e4ecff;cursor:pointer}
 button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccff;outline-offset:-2px}
@@ -51,12 +51,13 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 }
 #emojiPalette .emojiSwatch,#emojiPalette .emojiAdd,#emojiPalette .emojiRemove{
   box-sizing:border-box;width:28px;height:28px;min-height:28px;min-width:28px;
-  padding:1px;border:1px solid #777;border-radius:5px;background:#101525;color:inherit;
+  padding:1px;border:1px solid #777;border-radius:5px;background:rgba(10,12,20,.35);color:inherit;
 }
 #emojiPalette .emojiRemove{width:18px;min-width:18px;font-size:14px}
 #emojiPalette .emojiSlot{display:flex;align-items:center;gap:1px}
 #emojiPalette :focus-visible{outline:2px solid #fff;outline-offset:2px}
 #emojiPaletteStatus{
+  text-align:center;
   font-size:11px;
   opacity:.7;
 }
@@ -149,7 +150,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   min-width:0;
   min-height:0;
 
-  padding:4px;
+  padding:6px;
   box-sizing:border-box;
 
   overflow-x:hidden;
@@ -157,7 +158,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   overscroll-behavior:contain;
   touch-action:pan-y;
 
-  background:rgba(10,12,20,.24);
+  background:rgba(10,12,20,.20);
   border-radius:10px;
 
   pointer-events:auto;
@@ -174,7 +175,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   padding:6px;
   box-sizing:border-box;
 
-  background:rgba(10,12,20,.76);
+  background:rgba(10,12,20,.20);
   border:1px solid rgba(255,255,255,.10);
   border-radius:12px;
 
@@ -182,15 +183,15 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 }
 
 #bot .vizTransport{
-  display:flex;
-  align-items:center;
-  gap:6px;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:4px;
   min-width:0;
 }
 
 #bot .vizTransport .ctr{
-  flex:0 0 auto;
-  flex-wrap:nowrap;
+  display:grid;
+  grid-template-columns:repeat(6,minmax(0,1fr));
   gap:4px;
   margin:0;
 }
@@ -216,16 +217,16 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   pointer-events:auto;
 }
 
-#bot .vizMenu button,
-#bot .vizMenu select,
-#bot .vizMenu label.btn{
-  background-color:rgba(10,12,20,.58);
+#bot button,
+#bot select,
+#bot label.btn{
+  background-color:rgba(10,12,20,.35);
   color:#f2f5ff;
   text-shadow:0 1px 3px #000;
 }
 
-#bot .vizMenu button[aria-pressed="true"]{
-  background-color:rgba(38,95,145,.76);
+#bot button[aria-pressed="true"]{
+  background-color:rgba(38,95,145,.50);
   border-color:rgba(140,200,255,.70);
   color:#fff;
 }
@@ -237,15 +238,43 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 }
 
 #bot .vizFigureControls{
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
   margin:0;
 }
+#bot .vizMenu > .row{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:4px;
+}
+#bot .vizMenu > .row > .btn{text-align:center;box-sizing:border-box}
+#bot .vizMenu > .row > #emojiFigure,
+#bot .vizMenu > .row > [role="status"]{grid-column:1/-1;min-width:0;width:100%;box-sizing:border-box}
+#backdropStatus:empty{display:none}
+#bot .vizFigureControls button,
+#bot .vizTransport .ctr button{
+  width:100%;min-width:0;box-sizing:border-box;padding:4px 2px;
+  font-size:clamp(10px,2.8vw,13px);white-space:nowrap;
+}
+#bot .vizTransport #pl{grid-column:1;grid-row:1}
+#bot .vizTransport #pa{grid-column:2;grid-row:1}
+#bot .vizTransport #st{grid-column:3;grid-row:1}
+#bot .vizTransport #sceneFormat{grid-column:4/6;grid-row:1}
+#bot .vizTransport #recRange{grid-column:6;grid-row:1}
+#bot .vizTransport #recBtn{grid-column:1/4}
+#bot .vizTransport #ttBtn{grid-column:4/7}
+#bot .vizTransport #recBtn,#bot .vizTransport #ttBtn{grid-row:2}
+#bot .vizTransport #ttBtn[hidden],#bot .vizTransport #recBtn[hidden],#bot .vizTransport #recRange[hidden]{display:none}
+#bot .vizTransport #recBtn:has(+ #sceneFormat + #ttBtn[hidden]){grid-column:1/-1}
+#bot #refreshApp{grid-column:1/-1;min-height:28px;padding:4px;font-size:11px}
+
 
 #bot .visualRange{
   display:grid;
   grid-template-columns:
     minmax(0,auto)
     minmax(0,1fr)
-    4ch;
+    5ch;
   align-items:center;
   gap:6px;
   min-width:0;
@@ -311,6 +340,8 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 
   #bot .vizTransport{
     grid-column:1/-1;
+    grid-template-columns:minmax(0,2fr) minmax(0,1fr);
+    align-items:center;
   }
 
   #bot .vizDock #emojiPaletteStatus{
@@ -375,16 +406,19 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 
 .effectsGrid{
   display:grid;
-  grid-template-columns:
-    repeat(6,minmax(0,1fr));
-
+  grid-template-columns:repeat(6,minmax(0,1fr));
+  grid-template-rows:repeat(3,var(--effect-height));
+  grid-auto-rows:var(--effect-height);
+  --effect-height:36px;
   gap:4px;
 }
 
 .effectsGrid button{
   width:100%;
   min-width:0;
-  min-height:34px;
+  height:100%;
+  min-height:0;
+  box-sizing:border-box;
 
   padding:4px 2px;
   font-size:11px;
@@ -393,7 +427,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   border:1px solid rgba(255,255,255,.25);
   border-radius:7px;
 
-  background:#222733;
+  background:rgba(10,12,20,.35);
   color:#e7eaf0;
 
   white-space:nowrap;
@@ -402,7 +436,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 
 .effectsGrid button[data-cycle]{position:relative;padding-top:1px;padding-bottom:12px;line-height:12px}
 .effectsGrid button[data-cycle]::after{content:attr(data-cycle);position:absolute;bottom:2px;left:0;right:0;font-size:9px;line-height:10px;color:#a9c5d0}
-.effectsGrid button[data-cycle-wait][aria-pressed="true"]{border-color:#55d9ff;color:#a9c5d0;background:#222733;box-shadow:none}
+#bot .effectsGrid button[data-cycle-wait][aria-pressed="true"]{border-color:#55d9ff;color:#a9c5d0;background:rgba(10,12,20,.35);box-shadow:none}
 #fxCycleDialog{box-sizing:border-box;width:min(320px,92vw);max-height:90dvh;overflow:auto;background:#222733;color:#e7eaf0;border:1px solid #55d9ff;border-radius:10px;padding:12px}
 #fxCycleDialog::backdrop{background:#0005}
 #fxCycleDialog form{display:grid;gap:10px}
@@ -412,7 +446,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 #fxCycleDialog button{min-height:34px}
 .effectsGrid button[aria-pressed="true"]{
   border-color:#55d9ff;
-  background:#16566b;
+  background:rgba(38,95,145,.50);
   color:#fff;
 
   box-shadow:
@@ -427,28 +461,11 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 }
 
 @media(pointer:coarse){
-  #bot .ctr button,
-  .effectsGrid button{
-    min-height:44px;
-  }
-}
-
-@media(max-height:400px){
-  .effectsGrid{
-    grid-template-columns:
-      repeat(12,minmax(0,1fr));
-  }
-}
-
-@media(max-width:650px)
-       and (max-height:400px){
-  .effectsGrid{
-    grid-template-columns:
-      repeat(6,minmax(0,1fr));
-  }
+  #bot .ctr button{min-height:44px}
+  .effectsGrid{--effect-height:44px}
 }
 #bot{touch-action:pan-y}
-#autoFigureSettings{min-width:0;padding:4px;background:rgba(10,12,20,.65);border-radius:8px}
+#autoFigureSettings{min-width:0;padding:4px;background:rgba(10,12,20,.20);border-radius:8px}
 #autoFigureSettings[hidden]{display:none}
 #autoFigureList{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 6px;max-height:min(180px,25dvh);overflow:auto;touch-action:pan-y}
 #autoFigureList label{display:flex;align-items:center;gap:6px;min-width:0;min-height:30px;font-size:12px;color:#f2f5ff;overflow-wrap:anywhere}
@@ -527,7 +544,6 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
     <button type="button" data-fx="contour" aria-pressed="true">Контур</button>
   </div>
 </div>
-<button id="refreshApp" type="button">↻ Обновить</button>
 </div>
 <div class="vizDock">
 <div class="vizTransport">
@@ -566,6 +582,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   </select>
   <input id="neonColor" type="color" aria-label="Цвет Неон 2D" title="Цвет Неон 2D" hidden style="grid-column:3;justify-self:end;width:30px;height:26px;padding:1px;border:1px solid #777;border-radius:5px;background:transparent">
 </div>
+<button id="refreshApp" type="button">↻ Обновить</button>
 </div>
 </div>
 <dialog id="fxCycleDialog" aria-labelledby="fxCycleTitle">
