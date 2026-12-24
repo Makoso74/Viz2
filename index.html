@@ -191,7 +191,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 
 #bot .vizTransport .ctr{
   display:grid;
-  grid-template-columns:repeat(6,minmax(0,1fr));
+  grid-template-columns:repeat(5,minmax(0,1fr));
   gap:4px;
   margin:0;
 }
@@ -256,16 +256,24 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   width:100%;min-width:0;box-sizing:border-box;padding:4px 2px;
   font-size:clamp(10px,2.8vw,13px);white-space:nowrap;
 }
+#bot .vizTransport .ctr:has(#ttBtn:not([hidden])){grid-template-columns:repeat(4,minmax(0,1fr))}
 #bot .vizTransport #pl{grid-column:1;grid-row:1}
 #bot .vizTransport #pa{grid-column:2;grid-row:1}
 #bot .vizTransport #st{grid-column:3;grid-row:1}
-#bot .vizTransport #sceneFormat{grid-column:4/6;grid-row:1}
-#bot .vizTransport #recRange{grid-column:6;grid-row:1}
-#bot .vizTransport #recBtn{grid-column:1/4}
-#bot .vizTransport #ttBtn{grid-column:4/7}
-#bot .vizTransport #recBtn,#bot .vizTransport #ttBtn{grid-row:2}
-#bot .vizTransport #ttBtn[hidden],#bot .vizTransport #recBtn[hidden],#bot .vizTransport #recRange[hidden]{display:none}
-#bot .vizTransport #recBtn:has(+ #sceneFormat + #ttBtn[hidden]){grid-column:1/-1}
+#bot .vizTransport #recBtn{grid-column:4;grid-row:1}
+#bot .vizTransport #recRange{grid-column:5;grid-row:1}
+#bot .vizTransport .ctr:has(#ttBtn:not([hidden])) #recRange{grid-column:4}
+#bot .vizTransport .ctr:has(#ttBtn:not([hidden])) #recBtn{grid-column:1/3;grid-row:2}
+#bot .vizTransport #ttBtn{grid-column:3/5;grid-row:2}
+#bot .vizTransport [hidden]{display:none}
+#bot .vizTransport .ctr:has(#recBtn[hidden]){grid-template-columns:repeat(3,minmax(0,1fr))}
+#bot .vizMenu > .row > #fn{grid-column:1;min-width:0}
+#bot .vizMenu > .row > #sceneFormat{grid-column:2;min-width:0}
+#bot .vizPaletteRow{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;min-width:0}
+#bot .vizPaletteRow #emojiPalette{min-width:0}
+#bot .vizMenu,#bot .vizDock{padding:6px;gap:4px}
+#bot .vizMenu > .row > .btn,#bot .vizMenu > .row > button,#bot .vizFigureControls button{box-sizing:border-box;min-height:36px;min-width:0}
+#bot .vizTransport .ctr button{min-height:38px}
 #bot #refreshApp{grid-column:1/-1;min-height:28px;padding:4px;font-size:11px}
 
 
@@ -307,7 +315,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   }
 
   #bot .vizTransport .ctr button{
-    padding-inline:6px;
+    padding-inline:2px;
   }
 
   #bot .vizTransport .prog{
@@ -340,14 +348,11 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 
   #bot .vizTransport{
     grid-column:1/-1;
-    grid-template-columns:minmax(0,2fr) minmax(0,1fr);
+    grid-template-columns:minmax(0,1fr);
     align-items:center;
   }
 
-  #bot .vizDock #emojiPaletteStatus{
-    grid-column:1;
-    grid-row:3;
-  }
+  #bot .vizDock .vizPaletteRow{grid-column:1;grid-row:2}
 
   #bot .vizDock .visualRange{
     grid-column:2;
@@ -510,7 +515,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   <option value="33">Superellipse</option>
   <option value="34">Ember</option>
   <option value="35">Klein</option>
-</optgroup></select><div class="fn" id="fn" role="status">Выбери аудиофайл</div>
+</optgroup></select><div class="fn" id="fn" role="status">Выбери аудиофайл</div><button id="sceneFormat" type="button" title="Формат сцены">Авто</button>
 </div>
 <div class="ctr vizFigureControls">
 <button id="textFigure" type="button" aria-keyshortcuts="Shift+Enter">Text</button>
@@ -547,16 +552,16 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 </div>
 <div class="vizDock">
 <div class="vizTransport">
+<div class="prog"><span class="tm" id="ct">0:00</span><input type="range" aria-label="Позиция воспроизведения" id="pr" disabled min="0" max="100" value="0" step="0.1"><span class="tm" id="du">0:00</span></div>
 <div class="ctr">
 <button id="pl" aria-label="Воспроизвести" disabled>▶</button>
 <button id="pa" aria-label="Пауза" disabled>⏸</button>
 <button id="st" aria-label="Стоп" disabled>■</button>
-<button id="recBtn" type="button" hidden title="Записать клип">Запись</button> <button id="sceneFormat" type="button" title="Формат сцены">Авто</button> <button id="ttBtn" type="button" hidden>Для TikTok</button> <button id="recRange" type="button" hidden title="Запись участка">][</button>
+<button id="recBtn" type="button" hidden title="Записать клип">Запись</button> <button id="ttBtn" type="button" hidden>Для TikTok</button> <button id="recRange" type="button" hidden title="Запись участка">][</button>
 </div>
-<div class="prog"><span class="tm" id="ct">0:00</span><input type="range" aria-label="Позиция воспроизведения" id="pr" disabled min="0" max="100" value="0" step="0.1"><span class="tm" id="du">0:00</span></div>
 </div>
-<div id="emojiPalette" role="group" aria-label="Цвета визуализации"></div>
-<span id="emojiPaletteStatus" role="status" aria-live="polite"></span>
+<div class="vizPaletteRow"><div id="emojiPalette" role="group" aria-label="Цвета визуализации"></div>
+<span id="emojiPaletteStatus" role="status" aria-live="polite"></span></div>
 <div class="visualRange">
   <select id="visualRangeMode"
     aria-label="Регулируемый параметр">
