@@ -1465,7 +1465,7 @@ function fxStyle(){
 }
 
 // Shared electrical stroke profile and its maximum screen-space reach.
-const fxArcLayers=Object.freeze([[30,.025],[22,.045],[15,.09],[10,.18],[6,.65],[3.5,.95]]);
+const fxArcLayers=Object.freeze([[22.5,.025],[16.5,.045],[11.25,.09],[7.5,.18],[3,.65],[1.75,.95]]);
 function fxArcPadding(r,style){
   return r*.06+fxArcLayers[0][0]*.5*style.arc*1.2;
 }
@@ -2652,7 +2652,7 @@ function drawFXAttached(ctx,r,active,panelOpen,textMix=0,depthMix=0){
           const tint=.80;
           const core=arcRGB.map(v=>Math.round(v+(255-v)*tint)).join(',');
           ctx.strokeStyle='rgba('+core+','+fxAlpha(light)+')';
-          ctx.lineWidth=2.2*width;
+          ctx.lineWidth=1.1*width;
           ctx.stroke();
         }
       }finally{
