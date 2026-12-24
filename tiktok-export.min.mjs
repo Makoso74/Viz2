@@ -137,7 +137,7 @@ async function exportTikTok(source,{crop,fit='contain',signal,onProgress=()=>{}}
     input=new Input({source:new BlobSource(source),formats:[MP4,WEBM]});
     const target=new BufferTarget();
     output=new Output({format:new Mp4OutputFormat({fastStart:'in-memory'}),target});
-    conversion=await Conversion.init({input,output,video:{codec:'avc',width:1080,height:1920,fit:crop?'fill':fit,...(crop?{crop}:{}),frameRate:30,bitrate:10000000,keyFrameInterval:1,forceTranscode:true},audio:{codec:'aac',sampleRate:48000,numberOfChannels:2,bitrate:192000,forceTranscode:true}});
+    conversion=await Conversion.init({input,output,video:{codec:'avc',width:1080,height:1920,fit:crop?'fill':fit,...(crop?{crop}:{}),frameRate:30,bitrate:6000000,keyFrameInterval:2,forceTranscode:true},audio:{codec:'aac',sampleRate:48000,numberOfChannels:2,bitrate:192000,forceTranscode:true}});
     if(signal?.aborted){cancel();abort();}
     if(!conversion.isValid||conversion.discardedTracks.length)throw Error('Не удалось подготовить дорожки');
     conversion.onProgress=p=>{if(!signal?.aborted)onProgress(p);};
