@@ -1093,6 +1093,7 @@ function emojiBandAt(y){
   return emojiBandLevels[i]+(emojiBandLevels[Math.min(i+1,emojiBandLevels.length-1)]-emojiBandLevels[i])*f;
 }
 function resetBeat(){
+  for(const p of neonCopies)p.eq=null;
   audioQuiet=true;audioQuietAt=null;
   emojiBandLevels.fill(0);
   lastBeat=-Infinity;
@@ -3996,6 +3997,21 @@ function neonBandLevel(spectrum,hz,index,count){
   for(let k=lo;k<hi;k++){const v=(spectrum[k]||0)/255;peak=Math.max(peak,v);sum+=v*v;}
   return fxUnit((.55*peak+.45*Math.sqrt(sum/(hi-lo))-.08)/.92);
 }
+// Accent-triggered finite jumps; sustained energy never holds a sprite up.
+function neonAccentJump(p,level,now,dt,active,band){
+  if(!p.eq||p.eq.band!==band){p.eq={band,prev:0,floor:0,start:-Infinity,amp:0,from:0};}
+  const e=p.eq,age=now-e.start;
+  const envelope=t=>t<0||t>=220?0:t<30?e.from+(e.amp-e.from)*t/30:e.amp*Math.pow(1-(t-30)/190,1.6);
+  let jump=envelope(age);
+  if(!active){e.prev=e.floor=0;return jump;}
+  const rise=level-e.prev,accent=level-e.floor;
+  if(age>=110&&level>.09&&rise>.018&&accent>.045){
+    e.from=jump;e.amp=Math.max(jump,fxUnit(.22+accent*2.5+rise*1.5));e.start=now;
+  }
+  e.prev=level;
+  e.floor+=(level-e.floor)*(1-Math.exp(-dt/(level>e.floor?.12:.08)));
+  return envelope(now-e.start);
+}
 function drawNeonCopies(ctx,w,h,clock,punch,cx,cy,centralRadius,spectrum){
   const now=Number.isFinite(clock)?clock:performance.now();
   const dt=neonClock===null?0:Math.max(0,Math.min(.05,(now-neonClock)/1000));
@@ -4015,29 +4031,22 @@ function drawNeonCopies(ctx,w,h,clock,punch,cx,cy,centralRadius,spectrum){
     ctx.globalCompositeOperation='source-over';
     ctx.globalAlpha=.92+.08*Math.max(0,Math.min(1,punch));
     const equalizer=neonMotion==='eq',count=neonCopies.length;
-    const hz=equalizer&&spectrum&&ac&&an?ac.sampleRate/an.fftSize:0;
+    const hz=equalizer&&ac&&an?ac.sampleRate/an.fftSize:0;
     const slot=w/count, bottom=h-3, top=Math.max(h*.75,cy+centralRadius+4);
     for(let i=0;i<count;i++){
       const p=neonCopies[i];
       if(equalizer){
-        const side=Math.max(0,Math.min(base*sprite.span,slot*.86,(bottom-top)*.55));
+        const side=Math.max(0,Math.min(base*sprite.span,slot*.86,h*.25*.55));
         const target=neonBandLevel(spectrum,hz,i,count);
-        const level=p.eqLevel||0;
-        p.eqLevel=level+(target-level)*(1-Math.exp(-dt/(target>level?.032:.23)));
-        if(p.eqLevel<.001)p.eqLevel=0;
-        if(side<=0)continue;
+        const jump=neonAccentJump(p,target,now,dt,!!spectrum&&hz>0&&target>0,i+':'+count+':'+hz);
+        if(side<=0||bottom-top<side)continue;
         const x=slot*(i+.5),floor=bottom-side/2;
-        const y=floor-p.eqLevel*Math.max(0,bottom-top-side);
-        const blend=1-Math.exp(-dt*12);
-        p.x+=(x-p.x)*blend;p.y+=(y-p.y)*blend;
-        // During the transition keep the whole sprite in its own lower slot.
-        p.x=Math.max(x-slot*.5+side/2,Math.min(x+slot*.5-side/2,p.x));
-        p.y=Math.max(top+side/2,Math.min(floor,p.y));
+        p.x=x;p.y=floor-jump*Math.max(0,bottom-top-side);
         p.r=side/sprite.span;
         ctx.drawImage(sprite.canvas,p.x-side/2,p.y-side/2,side,side);
         continue;
       }
-      p.eqLevel=0;
+      p.eq=null;
       p.r+=(base*p.size-p.r)*(1-Math.exp(-dt*5));
       p.r=Math.min(p.r,short*.18);
       p.change-=dt;
@@ -6359,6 +6368,7 @@ function bindCombinedVisualRange(){
   motionSelect.value=neonMotion;
   motionSelect.addEventListener('change',()=>{
     neonMotion=motionSelect.value==='eq'?'eq':'free';
+    for(const p of neonCopies)p.eq=null;
     setting();if(!playing||transportDirect)idle();
   });
   colorSelect.value=neonColor;
