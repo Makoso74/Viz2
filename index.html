@@ -535,7 +535,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 <button id="pl" aria-label="Воспроизвести" disabled>▶</button>
 <button id="pa" aria-label="Пауза" disabled>⏸</button>
 <button id="st" aria-label="Стоп" disabled>■</button>
-<button id="recBtn" type="button" hidden title="Записать клип">Запись</button> <button id="recRange" type="button" hidden title="Запись участка">][</button>
+<button id="recBtn" type="button" hidden title="Записать клип">Запись</button> <button id="sceneFormat" type="button" title="Формат сцены">Авто</button> <button id="ttBtn" type="button" hidden>Для TikTok</button> <button id="recRange" type="button" hidden title="Запись участка">][</button>
 </div>
 <div class="prog"><span class="tm" id="ct">0:00</span><input type="range" aria-label="Позиция воспроизведения" id="pr" disabled min="0" max="100" value="0" step="0.1"><span class="tm" id="du">0:00</span></div>
 </div>
@@ -586,6 +586,12 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 </dialog>
 <dialog id="clipQualityDialog" class="ui" style="color:white;border:1px solid #555;border-radius:12px;padding:16px">
   <form method="dialog"><p>Разрешение видео</p><p id="clipQualityDuration"></p><div id="clipQualityOptions" style="display:grid;gap:8px"></div><button>Закрыть</button></form>
+</dialog>
+<dialog id="ttDialog" class="ui" style="color:white;background:#151515;border:1px solid #555;border-radius:12px;padding:12px;max-width:90vw">
+  <p>Сохранить для TikTok</p><select id="ttMode"><option value="cover">На весь экран</option><option value="contain">Вписать</option></select>
+  <div style="margin:8px auto;width:min(44vw,22vh);aspect-ratio:9/16;overflow:hidden;background:#000"><video id="ttPreview" muted playsinline preload="metadata" style="width:100%;height:100%;object-fit:cover;touch-action:none"></video></div>
+  <p id="ttStatus" role="status">1080 × 1920 · 30 FPS</p><progress id="ttProgress" max="1" value="0" hidden></progress>
+  <button id="ttExport" type="button">Экспортировать</button> <button id="ttClose" type="button">Закрыть</button>
 </dialog>
 <script>
 (function () {
@@ -1155,6 +1161,7 @@ else if(fastTime>18000&&quality<2){quality++;slowTime=fastTime=0;resize()}
 }
 function lerp(a,b,t){return a+(b-a)*t}
 function resize(){
+  if(scenePortrait){const unit=Math.max(1,Math.floor(Math.min(document.body.clientWidth/9,document.body.clientHeight/16)));c.style.width=9*unit+"px";c.style.height=16*unit+"px";c.style.margin="auto";}else{c.style.width="";c.style.height="";c.style.margin="";}
   const r=c.getBoundingClientRect(),w=Math.max(1,c.clientWidth),h=Math.max(1,c.clientHeight);
   if(r.width!==sparkViewportWidth||r.height!==sparkViewportHeight){sparkViewportWidth=r.width;sparkViewportHeight=r.height;resetFXSparks()}
   const fixed=clipSession?.dimensions,d=Math.min(devicePixelRatio||1,[1,1.5,2][quality]);
@@ -6442,6 +6449,11 @@ function bindCombinedVisualRange(){
 
 // Clip capture: existing canvas and analyser, no second playback or render loop.
 var clipSession=null,clipFile=null,clipSharing=false,clipPress=0,clipLong=false;
+var scenePortrait=false;
+try{scenePortrait=localStorage.getItem('viz2.sceneFormat')==='9:16';}catch(e){}
+const sceneButton=document.getElementById('sceneFormat');
+sceneButton.textContent=scenePortrait?'9:16':'Авто';
+sceneButton.onclick=()=>{if(clipSession)return;scenePortrait=!scenePortrait;sceneButton.textContent=scenePortrait?'9:16':'Авто';try{localStorage.setItem('viz2.sceneFormat',scenePortrait?'9:16':'auto');}catch(e){}resize();updateFXPanelBounds();};
 const clipProfiles=[{id:360,fps:30,rate:700000},{id:480,fps:30,rate:1000000},{id:720,fps:30,rate:2500000},{id:1080,fps:60,rate:6000000}];
 var clipQuality=clipProfiles.some(p=>p.id===saved?.clipQuality)?saved.clipQuality:480;
 const clipAudioRate=192000;
@@ -6464,6 +6476,7 @@ var clipSupported=typeof MediaRecorder!=='undefined'&&typeof c.captureStream==='
 clipBtn.hidden=!clipSupported;
 const clipRangeBtn=document.getElementById("recRange");clipRangeBtn.hidden=!clipSupported;
 function clipUI(){
+  sceneButton.disabled=!!clipSession;updateTikTokUI();
   clipRangeBtn.disabled=!!(clipSession||clipSharing||starting||mediaState!=="ready");
   if(clipSession?.range){pr.disabled=true;fn.disabled=true;}else{fn.disabled=false;pr.disabled=mediaState!=="ready"||!audio||audio.readyState<1;}
   clipBtn.disabled=clipSharing||starting||!!(clipSession&&(clipSession.stopping||clipSession.launching));
@@ -6550,7 +6563,7 @@ function startClip(event,range=null){
     const w=Math.max(1,c.clientWidth),h=Math.max(1,c.clientHeight),short=session.profile.id,long=Math.round(short*16/9/2)*2;
     const maxW=w>=h?long:short,maxH=w>=h?short:long;
     const scale=Math.min(maxW/w,maxH/h);
-    session.dimensions={width:Math.max(2,Math.round(w*scale/2)*2),height:Math.max(2,Math.round(h*scale/2)*2)};
+    session.dimensions=scenePortrait?{width:Math.max(18,Math.round(short/18)*18),height:Math.max(32,Math.round(short/18)*32)}:{width:Math.max(2,Math.round(w*scale/2)*2),height:Math.max(2,Math.round(h*scale/2)*2)};
     resize();
     session.stream=c.captureStream(session.profile.fps);
     session.dest=ac.createMediaStreamDestination();an.connect(session.dest);
@@ -6583,8 +6596,8 @@ function downloadClip(file){
   setTimeout(()=>URL.revokeObjectURL(url),60000);
   // Browser downloads cannot confirm successful saving: retain the clip.
 }
-function saveClip(){
-  const file=clipFile;if(!file||clipSharing)return;
+function saveClip(file=clipFile){
+  if(!file||clipSharing)return;
   try{
     if(navigator.share&&navigator.canShare&&navigator.canShare({files:[file]})){
       clipSharing=true;clipUI();
@@ -6592,10 +6605,57 @@ function saveClip(){
     }else downloadClip(file);
   }catch(e){clipSharing=false;clipUI();clipNotice('Не удалось сохранить клип.');}
 }
-clipBtn.addEventListener('pointerdown',()=>{clipLong=false;if(!clipSession&&!clipSharing)clipPress=setTimeout(()=>{clipLong=true;if(clipFile){if(confirm('Удалить записанный клип?')){clipFile=null;clipUI();}}else openClipQuality();},700);});
+clipBtn.addEventListener('pointerdown',()=>{clipLong=false;if(!clipSession&&!clipSharing&&!ttJob)clipPress=setTimeout(()=>{clipLong=true;if(clipFile){if(confirm('Удалить записанный клип?')){clipFile=null;clearTikTok();clipUI();}}else openClipQuality();},700);});
 for(const event of ['pointerup','pointerleave','pointercancel'])clipBtn.addEventListener(event,()=>clearTimeout(clipPress));
 clipBtn.onclick=event=>{if(clipLong){clipLong=false;return;}if(starting||clipSession?.launching)return;if(clipFile)saveClip();else if(clipSession)stopClip();else startClip(event);};
 window.addEventListener('pagehide',()=>stopClip('Страница закрывается'));
+
+// TikTok export: one conversion of the immutable recorded file, never a second recorder.
+var ttJob=null,ttCache=null,ttSource=null,ttURL=null,ttX=.5,ttY=.5,ttDrag=null;
+const tt=$id=>document.getElementById($id);
+const ttDialog=tt('ttDialog'),ttVideo=tt('ttPreview'),ttMode=tt('ttMode');
+try{ttMode.value=localStorage.getItem('viz2TikTokFit')==='contain'?'contain':'cover';}catch(e){}
+function updateTikTokUI(){const b=document.getElementById('ttBtn');b.hidden=!clipFile;b.disabled=!!(clipSharing||clipSession||ttJob);if(ttDialog.open)tt('ttExport').disabled=!!(clipSharing||ttJob||!ttVideo.videoWidth);}
+function clearTikTok(){ttCache=null;ttSource=null;if(ttURL){URL.revokeObjectURL(ttURL);ttURL=null;}ttVideo.removeAttribute('src');ttVideo.load();}
+function ttCrop(){
+  const w=ttVideo.videoWidth,h=ttVideo.videoHeight;
+  if(!w||!h||ttMode.value==='contain'||w*16===h*9)return undefined;
+  const unit=Math.floor(Math.min(w/9,h/16));if(!unit)return undefined;const cw=unit*9,ch=unit*16;
+  return {left:Math.round((w-cw)*ttX),top:Math.round((h-ch)*ttY),width:cw,height:ch};
+}
+function ttPreview(){ttVideo.style.objectFit=ttMode.value;ttVideo.style.objectPosition=(ttX*100)+'% '+(ttY*100)+'%';}
+function ttKey(){return JSON.stringify([ttMode.value,ttCrop()]);}
+function ttControls(){const busy=!!ttJob;ttMode.hidden=ttVideo.videoWidth>0&&ttVideo.videoWidth*16===ttVideo.videoHeight*9;ttMode.disabled=busy;tt('ttExport').disabled=busy||clipSharing||!ttVideo.videoWidth;tt('ttClose').textContent=busy?'Отменить':'Закрыть';tt('ttExport').textContent=ttCache?.source===ttSource&&ttCache.key===ttKey()?'Сохранить MP4':'Экспортировать';tt('ttProgress').hidden=!busy;updateTikTokUI();}
+tt('ttBtn').onclick=()=>{
+  if(!clipFile||ttJob||clipSharing)return;
+  if(ttSource!==clipFile){clearTikTok();ttSource=clipFile;ttX=ttY=.5;}if(!ttURL){ttURL=URL.createObjectURL(ttSource);ttVideo.src=ttURL;}
+  tt('ttStatus').textContent='1080 × 1920 · 30 FPS · H.264 / AAC';ttPreview();ttControls();ttDialog.showModal();
+};
+ttVideo.onloadedmetadata=()=>{ttPreview();ttControls();};
+ttVideo.onerror=()=>{if(ttDialog.open)tt('ttStatus').textContent='Не удалось открыть предпросмотр. Оригинал доступен.';};
+ttMode.onchange=()=>{ttCache=null;try{localStorage.setItem('viz2TikTokFit',ttMode.value);}catch(e){}ttPreview();ttControls();};
+ttVideo.onpointerdown=e=>{if(ttJob||ttMode.value!=='cover')return;ttDrag={id:e.pointerId,x:e.clientX,y:e.clientY,a:ttX,b:ttY};ttVideo.setPointerCapture(e.pointerId);};
+ttVideo.onpointermove=e=>{if(!ttDrag||ttDrag.id!==e.pointerId)return;const w=ttVideo.videoWidth,h=ttVideo.videoHeight,r=ttVideo.getBoundingClientRect(),scale=Math.max(r.width/w,r.height/h);const dx=w*scale-r.width,dy=h*scale-r.height;const clamp=v=>Math.max(0,Math.min(1,v));if(dx>1)ttX=clamp(ttDrag.a-(e.clientX-ttDrag.x)/dx);if(dy>1)ttY=clamp(ttDrag.b-(e.clientY-ttDrag.y)/dy);ttCache=null;ttPreview();ttControls();};
+for(const event of ['pointerup','pointercancel','lostpointercapture'])ttVideo.addEventListener(event,()=>{ttDrag=null;});
+ttVideo.ondblclick=()=>{if(!ttJob){ttX=ttY=.5;ttCache=null;ttPreview();ttControls();}};
+function cancelTikTok(){if(ttJob){ttJob.cancelled=true;tt('ttStatus').textContent='Отмена…';ttJob.controller.abort();}else ttDialog.close();}
+tt('ttClose').onclick=cancelTikTok;ttDialog.addEventListener('cancel',e=>{e.preventDefault();cancelTikTok();});
+ttDialog.addEventListener('close',()=>{ttVideo.pause();if(ttURL){URL.revokeObjectURL(ttURL);ttURL=null;}ttVideo.removeAttribute('src');ttVideo.load();ttDrag=null;});
+window.addEventListener('pagehide',()=>{if(ttJob)cancelTikTok();});
+tt('ttExport').onclick=async()=>{
+  if(ttJob||!ttSource||!ttVideo.videoWidth||clipSharing)return;
+  const source=ttSource,key=ttKey(),crop=ttCrop(),fit=ttMode.value;
+  if(ttCache?.source===source&&ttCache.key===key){saveClip(ttCache.file);return;}
+  const job=ttJob={cancelled:false,controller:new AbortController()};ttControls();tt('ttProgress').value=0;
+  try{
+    tt('ttStatus').textContent='Загрузка экспортёра…';
+    const {exportTikTok}=await import('./tiktok-export.min.mjs');
+    const result=await exportTikTok(source,{crop,fit,signal:job.controller.signal,onProgress:p=>{if(!job.cancelled){tt('ttProgress').value=p;tt('ttStatus').textContent='Экспорт '+Math.round(p*100)+'%';}}});
+    if(job.cancelled||clipFile!==source)return;
+    ttCache={source,key,file:result.file};tt('ttStatus').textContent='Готово · '+(result.file.size/1e6).toFixed(1)+' МБ · '+result.fps.toFixed(2)+' FPS. Нажмите «Сохранить MP4».';
+  }catch(e){if(!job.cancelled)tt('ttStatus').textContent='Ошибка экспорта: '+(e.message||e)+'. Оригинал доступен.';}
+  finally{if(job.cancelled)tt('ttStatus').textContent='Экспорт отменён. Оригинал доступен.';ttJob=null;ttControls();}
+};
 
 clipUI();
 bindCombinedVisualRange();
