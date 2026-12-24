@@ -6718,7 +6718,7 @@ tt('ttExport').onclick=async()=>{
     try{
       tt('ttStatus').textContent='Подготовка экспортёра…';
       await previous;if(!current())return;
-      const {exportTikTok}=await import('./tiktok-export.min.mjs?v=3');if(!current())return;
+      const {exportTikTok}=await import('./tiktok-export.min.mjs?v=4');if(!current())return;
       const result=await exportTikTok(source,{crop,fit,signal:job.controller.signal,onProgress:p=>{if(current()){tt('ttProgress').value=p;tt('ttStatus').textContent='Экспорт '+Math.round(p*100)+'%';}}});
       if(!current())return;
       ttCache={source,key,file:result.file};tt('ttStatus').textContent='Готово · '+(result.file.size/1e6).toFixed(1)+' МБ · '+result.fps.toFixed(2)+' FPS. Нажмите «Сохранить MP4».';
