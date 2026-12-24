@@ -122,18 +122,29 @@ async function exportTikTok(source,{crop,fit='contain',signal,onProgress=()=>{}}
   const abort=()=>{if(signal?.aborted)throw new DOMException('Cancelled','AbortError');};
   abort();
   if(!globalThis.VideoEncoder||!globalThis.AudioEncoder)throw Error('WebCodecs H.264/AAC недоступен');
-  let input,check,conversion;
-  const cancel=()=>{if(conversion)Promise.resolve(conversion.cancel()).catch(()=>{});};
+  let input,check,conversion,output,execution,cancellation;
+  let wakeAbort;
+  const interrupted=new Promise(resolve=>{wakeAbort=resolve;});
+  const cancel=()=>{
+    if(conversion&&output.state!=='finalizing'&&output.state!=='finalized'&&!cancellation){
+      cancellation=conversion.cancel();
+      cancellation.catch(()=>{});
+    }
+    wakeAbort();
+  };
   signal?.addEventListener('abort',cancel,{once:true});
   try{
     input=new Input({source:new BlobSource(source),formats:[MP4,WEBM]});
     const target=new BufferTarget();
-    const output=new Output({format:new Mp4OutputFormat({fastStart:'in-memory'}),target});
+    output=new Output({format:new Mp4OutputFormat({fastStart:'in-memory'}),target});
     conversion=await Conversion.init({input,output,video:{codec:'avc',width:1080,height:1920,fit:crop?'fill':fit,...(crop?{crop}:{}),frameRate:30,bitrate:10000000,keyFrameInterval:1,forceTranscode:true},audio:{codec:'aac',sampleRate:48000,numberOfChannels:2,bitrate:192000,forceTranscode:true}});
-    if(signal?.aborted){await conversion.cancel();abort();}
+    if(signal?.aborted){cancel();abort();}
     if(!conversion.isValid||conversion.discardedTracks.length)throw Error('Не удалось подготовить дорожки');
     conversion.onProgress=p=>{if(!signal?.aborted)onProgress(p);};
-    await conversion.execute();abort();
+    execution=conversion.execute();
+    await Promise.race([execution,interrupted]);
+    if(signal?.aborted&&(output.state==='finalizing'||output.state==='finalized'))await execution;
+    abort();
     if(!target.buffer?.byteLength)throw Error('Пустой результат');
     const file=new File([target.buffer],source.name.replace(/\.[^.]+$/,'')+'-tiktok.mp4',{type:'video/mp4'});
     check=new Input({source:new BlobSource(file),formats:[MP4]});
@@ -143,7 +154,16 @@ async function exportTikTok(source,{crop,fit='contain',signal,onProgress=()=>{}}
     pts.sort((a,b)=>a-b);if(!pts.length||pts.some((t,i)=>i&&Math.abs(t-pts[i-1]-1/30)>.001))throw Error('Видео не соответствует 30 FPS CFR');
     const fps=pts.length>1?(pts.length-1)/(pts.at(-1)-pts[0]):30;
     abort();return {file,fps};
-  }finally{signal?.removeEventListener('abort',cancel);try{check?.dispose();}catch(e){}try{input?.dispose();}catch(e){}}
+   }finally{
+    signal?.removeEventListener('abort',cancel);
+    if(conversion)conversion.onProgress=undefined;
+    try{
+      if(output&&output.state!=='finalized'&&output.state!=='finalizing'){
+        if(cancellation)await cancellation;
+        else await output.cancel();
+      }
+    }finally{try{check?.dispose();}finally{input?.dispose();}}
+  }
 }
 
 return exportTikTok;})();
