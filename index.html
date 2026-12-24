@@ -6611,7 +6611,7 @@ clipBtn.onclick=event=>{if(clipLong){clipLong=false;return;}if(starting||clipSes
 window.addEventListener('pagehide',()=>stopClip('Страница закрывается'));
 
 // TikTok export: one conversion of the immutable recorded file, never a second recorder.
-var ttJob=null,ttCache=null,ttSource=null,ttURL=null,ttX=.5,ttY=.5,ttDrag=null;
+var ttDrain=Promise.resolve(),ttJob=null,ttCache=null,ttSource=null,ttURL=null,ttX=.5,ttY=.5,ttDrag=null;
 const tt=$id=>document.getElementById($id);
 const ttDialog=tt('ttDialog'),ttVideo=tt('ttPreview'),ttMode=tt('ttMode');
 try{ttMode.value=localStorage.getItem('viz2TikTokFit')==='contain'?'contain':'cover';}catch(e){}
@@ -6638,7 +6638,11 @@ ttVideo.onpointerdown=e=>{if(ttJob||ttMode.value!=='cover')return;ttDrag={id:e.p
 ttVideo.onpointermove=e=>{if(!ttDrag||ttDrag.id!==e.pointerId)return;const w=ttVideo.videoWidth,h=ttVideo.videoHeight,r=ttVideo.getBoundingClientRect(),scale=Math.max(r.width/w,r.height/h);const dx=w*scale-r.width,dy=h*scale-r.height;const clamp=v=>Math.max(0,Math.min(1,v));if(dx>1)ttX=clamp(ttDrag.a-(e.clientX-ttDrag.x)/dx);if(dy>1)ttY=clamp(ttDrag.b-(e.clientY-ttDrag.y)/dy);ttCache=null;ttPreview();ttControls();};
 for(const event of ['pointerup','pointercancel','lostpointercapture'])ttVideo.addEventListener(event,()=>{ttDrag=null;});
 ttVideo.ondblclick=()=>{if(!ttJob){ttX=ttY=.5;ttCache=null;ttPreview();ttControls();}};
-function cancelTikTok(){if(ttJob){ttJob.cancelled=true;tt('ttStatus').textContent='Отмена…';ttJob.controller.abort();}else ttDialog.close();}
+function cancelTikTok(){
+  const job=ttJob;if(!job){ttDialog.close();return;}
+  ttJob=null;job.controller.abort();
+  tt('ttStatus').textContent='Экспорт отменён. Оригинал доступен.';ttControls();
+}
 tt('ttClose').onclick=cancelTikTok;ttDialog.addEventListener('cancel',e=>{e.preventDefault();cancelTikTok();});
 ttDialog.addEventListener('close',()=>{ttVideo.pause();if(ttURL){URL.revokeObjectURL(ttURL);ttURL=null;}ttVideo.removeAttribute('src');ttVideo.load();ttDrag=null;});
 window.addEventListener('pagehide',()=>{if(ttJob)cancelTikTok();});
@@ -6646,15 +6650,21 @@ tt('ttExport').onclick=async()=>{
   if(ttJob||!ttSource||!ttVideo.videoWidth||clipSharing)return;
   const source=ttSource,key=ttKey(),crop=ttCrop(),fit=ttMode.value;
   if(ttCache?.source===source&&ttCache.key===key){saveClip(ttCache.file);return;}
-  const job=ttJob={cancelled:false,controller:new AbortController()};ttControls();tt('ttProgress').value=0;
-  try{
-    tt('ttStatus').textContent='Загрузка экспортёра…';
-    const {exportTikTok}=await import('./tiktok-export.min.mjs');
-    const result=await exportTikTok(source,{crop,fit,signal:job.controller.signal,onProgress:p=>{if(!job.cancelled){tt('ttProgress').value=p;tt('ttStatus').textContent='Экспорт '+Math.round(p*100)+'%';}}});
-    if(job.cancelled||clipFile!==source)return;
-    ttCache={source,key,file:result.file};tt('ttStatus').textContent='Готово · '+(result.file.size/1e6).toFixed(1)+' МБ · '+result.fps.toFixed(2)+' FPS. Нажмите «Сохранить MP4».';
-  }catch(e){if(!job.cancelled)tt('ttStatus').textContent='Ошибка экспорта: '+(e.message||e)+'. Оригинал доступен.';}
-  finally{if(job.cancelled)tt('ttStatus').textContent='Экспорт отменён. Оригинал доступен.';ttJob=null;ttControls();}
+  const job=ttJob={controller:new AbortController()};ttControls();tt('ttProgress').value=0;
+  const current=()=>ttJob===job&&!job.controller.signal.aborted&&clipFile===source;
+  const previous=ttDrain;
+  ttDrain=(async()=>{
+    try{
+      tt('ttStatus').textContent='Подготовка экспортёра…';
+      await previous;if(!current())return;
+      const {exportTikTok}=await import('./tiktok-export.min.mjs?v=2');if(!current())return;
+      const result=await exportTikTok(source,{crop,fit,signal:job.controller.signal,onProgress:p=>{if(current()){tt('ttProgress').value=p;tt('ttStatus').textContent='Экспорт '+Math.round(p*100)+'%';}}});
+      if(!current())return;
+      ttCache={source,key,file:result.file};tt('ttStatus').textContent='Готово · '+(result.file.size/1e6).toFixed(1)+' МБ · '+result.fps.toFixed(2)+' FPS. Нажмите «Сохранить MP4».';
+    }catch(e){if(current())tt('ttStatus').textContent='Ошибка экспорта: '+(e.message||e)+'. Оригинал доступен.';}
+    finally{if(ttJob===job){ttJob=null;ttControls();}}
+  })();
+  await ttDrain;
 };
 
 clipUI();
