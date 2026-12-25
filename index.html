@@ -4081,7 +4081,7 @@ function drawNeonCopies(ctx,w,h,clock,punch,cx,cy,centralRadius,spectrum){
         const jump=owner===p?neonAccentJump(owner,target,now,dt,!!spectrum&&hz>0&&target>0,key):owner.eqFrameJump;
         if(owner===p)owner.eqFrameJump=jump;
         if(side<=0)continue;
-        const x=left+slot*(i+.5),floor=bottom-side/2;
+        const x=left+slot*(i+.5),floor=bottom+(h-bottom)*.5-side/2;
         if(ring){
           const angle=emojiTau*i/count,rad=layout.radius+jump*layout.jump;
           p.x=cx+Math.sin(angle)*rad;p.y=cy+Math.cos(angle)*rad;
