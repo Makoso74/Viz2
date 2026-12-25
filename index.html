@@ -4775,7 +4775,7 @@ function drawEmojiCenter(ctx,metrics,clock,playing){
       depthMix;
 
     const turnMix=depthMix*depthMix*(3-2*depthMix);
-    const emojiAY=emojiVolumeYaw*turnMix;
+    const emojiAY=lerp(emojiVolumeYaw,(Math.PI/2)*Math.sin(emojiVolumeYaw),lerp(emojiFrom===emojiShapes[0]?1:0,emojiTo===emojiShapes[0]?1:0,f))*turnMix;
 
     const ax=lerp(lerp(oldAX,emojiAX,faceMix),0,textMix);
 
