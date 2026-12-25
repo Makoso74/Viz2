@@ -578,7 +578,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
     <option value="neon2d">Кол-во</option><option value="neonSize">Размер</option>
   </select>
   <select id="neonMotion" aria-label="Движение фоновых фигурок" hidden style="grid-column:2;min-width:0;min-height:24px;padding:1px 4px">
-    <option value="free">Свободно</option><option value="eq">Эквалайзер</option>
+    <option value="free">Свободно</option><option value="eq">Ряд</option><option value="ring">Кольцо</option>
   </select>
   <input id="neonColor" type="color" aria-label="Цвет Неон 2D" title="Цвет Неон 2D" hidden style="grid-column:3;justify-self:end;width:30px;height:26px;padding:1px;border:1px solid #777;border-radius:5px;background:transparent">
 </div>
@@ -668,6 +668,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
     const panelBottom=Number.isFinite(fxPanelTop)
       ?Math.max(0,fxPanelTop*h-cy)
       :Infinity;
+    const ringReserve=neonMotion==='ring'&&neonCount?Math.min(fxFitX,fxFitY)*.66:Infinity;
     const fxPanelBottom=neonMotion==='eq'&&neonCount?Math.min(panelBottom,Math.max(0,h*.84-cy-neonEqSide(w,h,neonCount,getNeonSprite(emojiChoice,neonColor).span)-8)):panelBottom;
     const r = s * Math.min(0.32,0.17*zoom) * (1+0.075*drive+0.115*punch);
     const reach=Math.hypot(w,h)*.5;
@@ -913,7 +914,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
           ctx.fill();
         }
       }
-      drawEmojiCenter(ctx,{r,t:emojiTime,drive,punch,bass:active?unit(bass):0,fxFitX,fxFitY,fxPanelBottom,
+      drawEmojiCenter(ctx,{r,t:emojiTime,drive,punch,bass:active?unit(bass):0,fxFitX:Math.min(fxFitX,ringReserve),fxFitY:Math.min(fxFitY,ringReserve),fxPanelBottom:Math.min(fxPanelBottom,ringReserve),
         drawCopies:neonCount?(radius,fit)=>{
           ctx.save();
           try{ctx.scale(1/fit,1/fit);ctx.translate(-cx,-cy);drawNeonCopies(ctx,w,h,clock,punch,cx,cy,radius,active?spectrum:null);}
@@ -4029,6 +4030,18 @@ function neonAccentJump(p,level,now,dt,active,band){
   e.floor+=(level-e.floor)*(1-Math.exp(-dt/(level>e.floor?.12:.08)));
   return envelope(now-e.start);
 }
+function normalizeNeonMotion(value){return value==='eq'||value==='ring'?value:'free';}
+// Uniform angles, mirrored around the vertical axis; odd counts have a bottom singleton.
+function neonRingLayout(w,h,cx,cy,count,span,centralRadius){
+  const limit=Math.max(0,Math.min(cx,w-cx,cy,h-cy)-3);
+  const desired=Math.min(w,h)*.085*.7*.5*Math.pow(5/Math.max(5,count),.32)*neonSize/100*span;
+  const gap=4,inner=centralRadius+gap;
+  const chord=count>1?2*Math.sin(Math.PI/count):2;
+  const side=Math.max(0,Math.min(desired,(limit-inner)/Math.SQRT2,limit*chord/(Math.SQRT2+chord)));
+  const pad=side*Math.SQRT1_2;
+  const radius=Math.max(inner+pad,Math.min(limit-pad,limit*.78));
+  return {side,radius,jump:Math.max(0,Math.min(limit-pad-radius,Math.min(w,h)*.12))};
+}
 function neonEqSide(w,h,count,span){
   const base=Math.min(w,h)*.085*.7*.5*Math.pow(5/Math.max(5,count),.32)*neonSize/100;
   return Math.min(base*span,w/(2+Math.max(1,count)/.86),h*.25*.55);
@@ -4051,19 +4064,28 @@ function drawNeonCopies(ctx,w,h,clock,punch,cx,cy,centralRadius,spectrum){
   try{
     ctx.globalCompositeOperation='source-over';
     ctx.globalAlpha=.92+.08*Math.max(0,Math.min(1,punch));
-    const equalizer=neonMotion==='eq',count=neonCopies.length;
+    const ring=neonMotion==='ring',equalizer=neonMotion!=='free',count=neonCopies.length;
     const hz=equalizer&&ac&&an?ac.sampleRate/an.fftSize:0;
-    const eqSide=equalizer?neonEqSide(w,h,count,sprite.span):0;
+    const eqSide=equalizer&&!ring?neonEqSide(w,h,count,sprite.span):0;
+    const layout=ring?neonRingLayout(w,h,cx,cy,count,sprite.span,centralRadius):null;
+    const bands=ring?Math.floor(count/2)+1:count;
     const left=eqSide,slot=(w-2*left)/Math.max(1,count),bottom=h*.84,top=Math.max(h*.60,cy+centralRadius+4);
     for(let i=0;i<count;i++){
       const p=neonCopies[i];
       if(equalizer){
-        const side=eqSide;
-        const target=neonBandLevel(spectrum,hz,i,count);
-        const jump=neonAccentJump(p,target,now,dt,!!spectrum&&hz>0&&target>0,i+':'+count+':'+hz);
+        const side=ring?layout.side:eqSide;
+        const band=ring?Math.min(i,count-i):i;
+        const target=neonBandLevel(spectrum,hz,band,bands);
+        const owner=ring?neonCopies[band]:p;
+        const key=neonMotion+':'+band+':'+count+':'+hz;
+        const jump=owner===p?neonAccentJump(owner,target,now,dt,!!spectrum&&hz>0&&target>0,key):owner.eqFrameJump;
+        if(owner===p)owner.eqFrameJump=jump;
         if(side<=0)continue;
         const x=left+slot*(i+.5),floor=bottom-side/2;
-        p.x=x;p.y=floor-jump*Math.max(0,bottom-top-side);
+        if(ring){
+          const angle=emojiTau*i/count,rad=layout.radius+jump*layout.jump;
+          p.x=cx+Math.sin(angle)*rad;p.y=cy+Math.cos(angle)*rad;
+        }else{p.x=x;p.y=floor-jump*Math.max(0,bottom-top-side);}
         p.r=side/sprite.span;
         ctx.drawImage(sprite.canvas,p.x-side/2,p.y-side/2,side,side);
         continue;
@@ -6359,7 +6381,7 @@ try{
     backdropBrightness=normalizeVisualRange(saved.backdropBrightness,0,100,25);
     neonCount=normalizeVisualRange(saved.neonCount,0,30,0,1);
     neonSize=normalizeVisualRange(saved.neonSize,50,200,100,1);
-    neonMotion=saved.neonMotion==="eq"?"eq":"free";
+    neonMotion=normalizeNeonMotion(saved.neonMotion);
     neonColor=normalizeColor(saved.neonColor)||neonColor;
     contourMode=saved.contourMode==='rgb'?'rgb':'auto';
     contourEyes=saved.contourEyes!==false;
@@ -6389,7 +6411,7 @@ function bindCombinedVisualRange(){
   const motionSelect=document.getElementById('neonMotion');
   motionSelect.value=neonMotion;
   motionSelect.addEventListener('change',()=>{
-    neonMotion=motionSelect.value==='eq'?'eq':'free';
+    neonMotion=normalizeNeonMotion(motionSelect.value);
     for(const p of neonCopies)p.eq=null;
     setting();if(!playing||transportDirect)idle();
   });
