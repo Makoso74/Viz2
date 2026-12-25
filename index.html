@@ -444,6 +444,13 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 #fxCycleDialog input{width:100%;box-sizing:border-box;font-size:16px}
 #fxCycleDialog .cycleRow{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #fxCycleDialog button{min-height:34px}
+#fxCycleDialog [hidden]{display:none!important}
+#fxSnowSettings{display:grid;gap:10px}
+#fxCycleDialog .compactSetting{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#fxCycleDialog input[type=checkbox]{width:22px;height:22px;flex:none;accent-color:#55d9ff}
+#fxCycleDialog #snowColor{width:34px;height:34px;padding:2px;border:1px solid #777;border-radius:5px;background:transparent}
+#fxCycleDialog select{font-size:16px;min-height:32px;max-width:100%}
+#fxCycleDialog .cycleRow:has(#fxCycleRemove:not([hidden])) #fxCycleCancel{grid-column:1/-1}
 #fxSnowSettings:not([hidden]){display:grid;gap:8px}
 #fxSnowSettings select{font:inherit;padding:5px}
 #fxSnowSettings input[type=checkbox]{width:auto}
@@ -591,7 +598,8 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 <dialog id="fxCycleDialog" aria-labelledby="fxCycleTitle">
   <form id="fxCycleForm">
     <strong id="fxCycleTitle"></strong>
-    <div class="cycleRow">
+    <label id="snowCycleModeRow" hidden>Режим<select id="snowCycleMode"><option value="continuous">Непрерывно</option><option value="cycle">Цикл</option></select></label>
+    <div class="cycleRow" id="fxCycleTimes">
       <label>Включён, сек<input id="fxCycleOn" type="number" min="1" max="3600" step="1" required></label>
       <label>Выключен, сек<input id="fxCycleOff" type="number" min="1" max="3600" step="1" required></label>
     </div>
@@ -600,13 +608,12 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
       <label>Размер, %<input id="snowSize" type="number" min="50" max="200" step="1" required></label>
       <label>Скорость, %<input id="snowSpeed" type="number" min="50" max="200" step="1" required></label>
       <label>Цвет<select id="snowMode"><option value="white">Белый</option><option value="rgb">RGB</option><option value="rbw">RBW</option></select></label>
-      <label>RGB<input id="snowColor" type="color"></label>
-      <label>Реакция на музыку<input id="snowMusic" type="checkbox"></label>
+      <label id="snowColorRow" class="compactSetting" hidden>RGB<input id="snowColor" type="color"></label>
+      <label class="compactSetting">Реакция на музыку<input id="snowMusic" type="checkbox"></label>
     </div>
     <label id="fxEyesRow" hidden>Глаза <input id="fxEyes" type="checkbox" checked></label>
     <div id="fxArcColorRow" hidden><select id="fxContourMode" hidden aria-label="Цвет контура"><option value="auto">Авто</option><option value="rgb">RGB</option></select><label style="display:flex;align-items:center;justify-content:space-between">Цвет RGB (сохраняется сразу)<input id="fxArcColor" type="color" aria-label="Цвет молний" style="width:30px;height:26px;padding:1px;border:1px solid #777;border-radius:5px;background:transparent"></label></div>
-    <div class="cycleRow"><button type="button" id="fxCycleRemove">Убрать цикл</button><button type="submit">Сохранить</button></div>
-    <button type="button" id="fxCycleCancel">Отмена</button>
+    <div class="cycleRow"><button type="button" id="fxCycleRemove">Убрать цикл</button><button type="submit">Сохранить</button><button type="button" id="fxCycleCancel">Отмена</button></div>
   </form>
 </dialog>
 <dialog id="textDialog" class="ui" style="color:white;border:1px solid #555;border-radius:12px;padding:16px;max-width:90vw">
@@ -784,7 +791,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
           ctx.fillRect(-cx/hx,-cy/hy,w/hx,h/hy);
         } finally { ctx.restore(); }
       }
-      drawSnow(ctx,w,h,clock,active?b:0);
+      drawSnow(ctx,w,h,clock,active?punch:0);
       drawFXBackground(ctx,w,h,cx,cy);
       ctx.translate(cx,cy);
       ctx.lineCap = 'round';
@@ -1341,12 +1348,12 @@ function normalizeSnowSettings(v={}){
     color:normalizeColor(v.color)||'#ffffff',music:v.music!==false};
 }
 let snowSettings=normalizeSnowSettings(),snowParticles=[],snowAlpha=0,snowClock=null,snowTime=0;
-function drawSnow(ctx,w,h,clock,bass){
+function drawSnow(ctx,w,h,clock,punch){
   if(!emojiFX.snow&&snowAlpha<=0){snowClock=null;return;}
   const dt=snowClock===null?1/60:Math.max(0,Math.min(.05,(clock-snowClock)/1000));
   snowClock=clock;snowTime+=dt;
   snowAlpha=Math.max(0,Math.min(1,snowAlpha+(emojiFX.snow?1:-1)*dt/0.65));
-  const cfg=snowSettings,beat=cfg.music?bass:0,scale=Math.min(w,h)/400*cfg.size/100;
+  const cfg=snowSettings,beat=cfg.music?Math.max(0,Math.min(1,punch)):0,scale=Math.min(w,h)/400*cfg.size/100;
   while(snowParticles.length<cfg.count){
     const depth=(snowParticles.length%3+1)/3;
     snowParticles.push({x:Math.random(),y:Math.random(),depth,phase:Math.random()*Math.PI*2,shade:.55+Math.random()*.45});
@@ -1356,11 +1363,11 @@ function drawSnow(ctx,w,h,clock,bass){
   try{
     ctx.globalCompositeOperation='source-over';
     for(const p of snowParticles){
-      const d=p.depth,r=Math.max(.35,scale*(.65+1.35*d)*p.shade);
-      p.y=(p.y+dt*(15+35*d)*cfg.speed/100*(1+.18*beat)/h)%1;
+      const d=p.depth,r=Math.max(.35,scale*(.65+1.35*d)*p.shade*(1+.4*beat));
+      p.y=(p.y+dt*(15+35*d)*cfg.speed/100*(1+.7*beat)/h)%1;
       const x=((p.x+Math.sin(snowTime*(.55+d*.3)+p.phase)*.018+1)%1)*w,y=p.y*h;
       ctx.fillStyle=cfg.mode==='rbw'?`hsl(${(snowTime*24+p.phase*57.3)%360},85%,75%)`:cfg.mode==='rgb'?cfg.color:'#ffffff';
-      const a=snowAlpha*p.shade*(.28+.42*d)*(1+.22*beat)*Math.min(1,p.y*25,(1-p.y)*25);
+      const a=snowAlpha*p.shade*(.28+.42*d)*(1+beat)*Math.min(1,p.y*25,(1-p.y)*25);
       ctx.globalAlpha=a*.14;ctx.beginPath();ctx.arc(x,y,r*2.5,0,Math.PI*2);ctx.fill();
       ctx.globalAlpha=Math.min(1,a);ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();
     }
@@ -5567,6 +5574,18 @@ fxArcColor.addEventListener('input',syncFXColor);
 fxArcColor.addEventListener('change',syncFXColor);
 const fxOn=document.getElementById('fxCycleOn'),fxOff=document.getElementById('fxCycleOff');
 let fxEditButton=null,fxPress=null,fxSuppress=null;
+const snowCycleMode=document.getElementById('snowCycleMode');
+const snowMode=document.getElementById('snowMode');
+function syncSnowDialog(){
+  const snow=fxEditButton?.dataset.fx==='snow';
+  const timed=!snow||snowCycleMode.value==='cycle';
+  document.getElementById('snowCycleModeRow').hidden=!snow;
+  document.getElementById('fxCycleTimes').hidden=!timed;
+  fxOn.disabled=fxOff.disabled=!timed;
+  document.getElementById('snowColorRow').hidden=!snow||snowMode.value!=='rgb';
+  document.getElementById('fxCycleRemove').hidden=snow;
+}
+snowCycleMode.onchange=snowMode.onchange=syncSnowDialog;
 function cycleKey(button){return button.dataset.fx||rangeControls.key();}
 function openFXCycle(button){
   if(button.id==='textFigure'){openTextMenu();return;}
@@ -5588,8 +5607,10 @@ function openFXCycle(button){
   const cycle=fxCycles[cycleKey(button)];
   document.getElementById('fxCycleTitle').textContent='Цикл '+(button.dataset.fx?button.textContent:rangeControls.label());
   fxOn.value=cycle?cycle.on:snow?10:button.dataset.fx==='spikes'?30:20;fxOff.value=cycle?cycle.off:snow?20:button.dataset.fx==='spikes'?20:10;
-  document.getElementById('fxCycleRemove').textContent=snow?'Непрерывно':'Убрать цикл';
+  snowCycleMode.value=cycle?'cycle':'continuous';
+  syncSnowDialog();
   fxDialog.showModal();
+  if(snow)snowCycleMode.focus({preventScroll:true});
 }
 function saveFXCycle(cycle){
   if(!fxEditButton)return;
@@ -5610,6 +5631,7 @@ function saveFXCycle(cycle){
 }
 document.getElementById('fxCycleForm').addEventListener('submit',event=>{
   event.preventDefault();
+  if(fxEditButton?.dataset.fx==='snow'&&snowCycleMode.value==='continuous'){saveFXCycle(null);return;}
   const cycle={on:fxOn.valueAsNumber,off:fxOff.valueAsNumber};
   if(validFXCycle(cycle))saveFXCycle(cycle);
 });
