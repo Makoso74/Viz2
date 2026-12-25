@@ -444,6 +444,9 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 #fxCycleDialog input{width:100%;box-sizing:border-box;font-size:16px}
 #fxCycleDialog .cycleRow{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #fxCycleDialog button{min-height:34px}
+#fxSnowSettings:not([hidden]){display:grid;gap:8px}
+#fxSnowSettings select{font:inherit;padding:5px}
+#fxSnowSettings input[type=checkbox]{width:auto}
 .effectsGrid button[aria-pressed="true"]{
   border-color:#55d9ff;
   background:rgba(38,95,145,.50);
@@ -542,6 +545,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
     <button type="button" data-fx="rift" aria-pressed="false">Rift</button>
     <button type="button" data-fx="rbw" aria-pressed="false">RBW</button>
     <button type="button" data-fx="contour" aria-pressed="true">Контур</button>
+    <button type="button" data-fx="snow" aria-pressed="false">Snow</button>
   </div>
 </div>
 </div>
@@ -590,6 +594,14 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
     <div class="cycleRow">
       <label>Включён, сек<input id="fxCycleOn" type="number" min="1" max="3600" step="1" required></label>
       <label>Выключен, сек<input id="fxCycleOff" type="number" min="1" max="3600" step="1" required></label>
+    </div>
+    <div id="fxSnowSettings" hidden>
+      <label>Количество<input id="snowCount" type="number" min="50" max="500" step="1" required></label>
+      <label>Размер, %<input id="snowSize" type="number" min="50" max="200" step="1" required></label>
+      <label>Скорость, %<input id="snowSpeed" type="number" min="50" max="200" step="1" required></label>
+      <label>Цвет<select id="snowMode"><option value="white">Белый</option><option value="rgb">RGB</option><option value="rbw">RBW</option></select></label>
+      <label>RGB<input id="snowColor" type="color"></label>
+      <label>Реакция на музыку<input id="snowMusic" type="checkbox"></label>
     </div>
     <label id="fxEyesRow" hidden>Глаза <input id="fxEyes" type="checkbox" checked></label>
     <div id="fxArcColorRow" hidden><select id="fxContourMode" hidden aria-label="Цвет контура"><option value="auto">Авто</option><option value="rgb">RGB</option></select><label style="display:flex;align-items:center;justify-content:space-between">Цвет RGB (сохраняется сразу)<input id="fxArcColor" type="color" aria-label="Цвет молний" style="width:30px;height:26px;padding:1px;border:1px solid #777;border-radius:5px;background:transparent"></label></div>
@@ -772,6 +784,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
           ctx.fillRect(-cx/hx,-cy/hy,w/hx,h/hy);
         } finally { ctx.restore(); }
       }
+      drawSnow(ctx,w,h,clock,active?b:0);
       drawFXBackground(ctx,w,h,cx,cy);
       ctx.translate(cx,cy);
       ctx.lineCap = 'round';
@@ -1168,6 +1181,7 @@ function setting(){
         emojiAuto,
         autoExcludedFigures:[...autoExcludedFigures],
         effects:Object.fromEntries(Object.keys(emojiFX).map(key=>[key,fxManual[key]])),
+        snowSettings,
         effectCycles:fxCycles
       })
     );
@@ -1315,9 +1329,43 @@ const emojiFX={
   ticks:false,
   rift:false,
   rbw:false,
-  contour:true
+  contour:true,
+  snow:false
 };
 
+// Snow shares the scene clock, effect cycle and settings store.
+function normalizeSnowSettings(v={}){
+  v=v||{};
+  return {count:normalizeVisualRange(v.count,50,500,150,1),size:normalizeVisualRange(v.size,50,200,100,1),
+    speed:normalizeVisualRange(v.speed,50,200,100,1),mode:['white','rgb','rbw'].includes(v.mode)?v.mode:'white',
+    color:normalizeColor(v.color)||'#ffffff',music:v.music!==false};
+}
+let snowSettings=normalizeSnowSettings(),snowParticles=[],snowAlpha=0,snowClock=null,snowTime=0;
+function drawSnow(ctx,w,h,clock,bass){
+  if(!emojiFX.snow&&snowAlpha<=0){snowClock=null;return;}
+  const dt=snowClock===null?1/60:Math.max(0,Math.min(.05,(clock-snowClock)/1000));
+  snowClock=clock;snowTime+=dt;
+  snowAlpha=Math.max(0,Math.min(1,snowAlpha+(emojiFX.snow?1:-1)*dt/0.65));
+  const cfg=snowSettings,beat=cfg.music?bass:0,scale=Math.min(w,h)/400*cfg.size/100;
+  while(snowParticles.length<cfg.count){
+    const depth=(snowParticles.length%3+1)/3;
+    snowParticles.push({x:Math.random(),y:Math.random(),depth,phase:Math.random()*Math.PI*2,shade:.55+Math.random()*.45});
+  }
+  snowParticles.length=cfg.count;
+  ctx.save();
+  try{
+    ctx.globalCompositeOperation='source-over';
+    for(const p of snowParticles){
+      const d=p.depth,r=Math.max(.35,scale*(.65+1.35*d)*p.shade);
+      p.y=(p.y+dt*(15+35*d)*cfg.speed/100*(1+.18*beat)/h)%1;
+      const x=((p.x+Math.sin(snowTime*(.55+d*.3)+p.phase)*.018+1)%1)*w,y=p.y*h;
+      ctx.fillStyle=cfg.mode==='rbw'?`hsl(${(snowTime*24+p.phase*57.3)%360},85%,75%)`:cfg.mode==='rgb'?cfg.color:'#ffffff';
+      const a=snowAlpha*p.shade*(.28+.42*d)*(1+.22*beat)*Math.min(1,p.y*25,(1-p.y)*25);
+      ctx.globalAlpha=a*.14;ctx.beginPath();ctx.arc(x,y,r*2.5,0,Math.PI*2);ctx.fill();
+      ctx.globalAlpha=Math.min(1,a);ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();
+    }
+  }finally{ctx.restore();ctx.beginPath();}
+}
 const FX_TAU=Math.PI*2;
 
 const FX_NODES=96;
@@ -5525,6 +5573,13 @@ function openFXCycle(button){
   if(button.id==='backdropPick'){openBackdropMenu();return;}
   if(fxDialog.open)return;
   fxEditButton=button;
+  const snow=button.dataset.fx==='snow';
+  document.getElementById('fxSnowSettings').hidden=!snow;
+  for(const key of ['count','size','speed','mode','color','music']){
+    const el=document.getElementById('snow'+key[0].toUpperCase()+key.slice(1));
+    el.disabled=!snow;
+    if(snow){if(key==='music')el.checked=snowSettings[key];else el.value=snowSettings[key];}
+  }
   fxArcColorRow.hidden=!['arcs','spikes','contour'].includes(button.dataset.fx);
   fxEyesRow.hidden=button.dataset.fx!=='contour';fxEyes.checked=contourEyes;
   fxContourMode.hidden=button.dataset.fx!=='contour';fxContourMode.value=contourMode;
@@ -5532,12 +5587,22 @@ function openFXCycle(button){
   if(!fxArcColorRow.hidden){fxArcColor.value=button.dataset.fx==='contour'?contourColor:button.dataset.fx==='spikes'?spikeColor:arcColor;fxArcColor.setAttribute('aria-label','Цвет '+button.textContent);}
   const cycle=fxCycles[cycleKey(button)];
   document.getElementById('fxCycleTitle').textContent='Цикл '+(button.dataset.fx?button.textContent:rangeControls.label());
-  fxOn.value=cycle?cycle.on:button.dataset.fx==='spikes'?30:20;fxOff.value=cycle?cycle.off:button.dataset.fx==='spikes'?20:10;
+  fxOn.value=cycle?cycle.on:snow?10:button.dataset.fx==='spikes'?30:20;fxOff.value=cycle?cycle.off:snow?20:button.dataset.fx==='spikes'?20:10;
+  document.getElementById('fxCycleRemove').textContent=snow?'Непрерывно':'Убрать цикл';
   fxDialog.showModal();
 }
 function saveFXCycle(cycle){
   if(!fxEditButton)return;
   const key=cycleKey(fxEditButton);
+  if(key==='snow'){
+    const fields={};
+    for(const k of ['count','size','speed','mode','color','music']){
+      const el=document.getElementById('snow'+k[0].toUpperCase()+k.slice(1));
+      if(!el.reportValidity())return;
+      fields[k]=k==='music'?el.checked:el.type==='number'?el.valueAsNumber:el.value;
+    }
+    snowSettings=normalizeSnowSettings(fields);
+  }
   if(cycle)fxCycles[key]=cycle;else delete fxCycles[key];
   fxStarts[key]=fxPosition();
   updateFXCycles(true);setting();fxDialog.close();
@@ -6289,7 +6354,7 @@ function idle(){
   updateFXCycles();
   drawScene({ctx,w:c.clientWidth,h:c.clientHeight,scale:figScale,intensity:amp,clock:performance.now(),
     emojiTime:audio&&Number.isFinite(audio.currentTime)?audio.currentTime:0},false);
-  if(neonCount&&!document.hidden&&anim===null)anim=requestAnimationFrame(loop);
+  if((neonCount||emojiFX.snow||snowAlpha>0)&&!document.hidden&&anim===null)anim=requestAnimationFrame(loop);
 }
 var t0=null,pinch0=null;
 c.addEventListener('touchstart',function(e){e.preventDefault();if(e.touches.length===1){var t=e.touches[0];t0={x:t.clientX,y:t.clientY,t:Date.now()}}else if(e.touches.length===2){var dx=e.touches[0].clientX-e.touches[1].clientX,dy=e.touches[0].clientY-e.touches[1].clientY;var my=(e.touches[0].clientY+e.touches[1].clientY)/2;pinch0={d:Math.hypot(dx,dy),scale:figScale,amp:amp,y:my};t0=null}else{t0=null;pinch0=null}},{passive:false});
@@ -6310,7 +6375,7 @@ function loop(){
   
   if(document.hidden)return;
   if(!playing||transportDirect){
-    if(neonCount)idle();
+    if(neonCount||emojiFX.snow||snowAlpha>0)idle();
     return;
   }
   const clock=performance.now(),elapsed=lastFrame?clock-lastFrame:16.667;
@@ -6386,6 +6451,7 @@ try{
     contourMode=saved.contourMode==='rgb'?'rgb':'auto';
     contourEyes=saved.contourEyes!==false;
     contourColor=normalizeColor(saved.contourColor)||contourColor;
+    snowSettings=normalizeSnowSettings(saved.snowSettings);
     setArcColor(saved.arcColor);
     setSpikeColor(saved.spikeColor);
     emoji3D=saved.emoji3D===true;
