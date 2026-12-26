@@ -688,7 +688,6 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
     const panelBottom=Number.isFinite(fxPanelTop)
       ?Math.max(0,fxPanelTop*h-cy)
       :Infinity;
-    const ringReserve=neonMotion==='ring'&&neonCount?Math.min(fxFitX,fxFitY)*.66:Infinity;
     const fxPanelBottom=neonMotion==='eq'&&neonCount?Math.min(panelBottom,Math.max(0,h*.84-cy-neonEqSide(w,h,neonCount,getNeonSprite(emojiChoice,neonColor).span)-8)):panelBottom;
     const r = s * Math.min(0.32,0.17*zoom) * (1+0.075*drive+0.115*punch);
     const reach=Math.hypot(w,h)*.5;
@@ -935,8 +934,13 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
           ctx.fill();
         }
       }
-      drawEmojiCenter(ctx,{r,t:emojiTime,drive,punch,bass:active?unit(bass):0,fxFitX:Math.min(fxFitX,ringReserve),fxFitY:Math.min(fxFitY,ringReserve),fxPanelBottom:Math.min(fxPanelBottom,ringReserve),
-        drawCopies:neonCount?(radius,fit)=>{
+      if(neonCount&&neonMotion==='ring'){
+        ctx.save();
+        try{ctx.translate(-cx,-cy);drawNeonCopies(ctx,w,h,clock,punch,cx,cy,s*Math.min(.32,.17*zoom),active?spectrum:null);}
+        finally{ctx.restore();}
+      }
+      drawEmojiCenter(ctx,{r,t:emojiTime,drive,punch,bass:active?unit(bass):0,fxFitX,fxFitY,fxPanelBottom,
+        drawCopies:neonCount&&neonMotion!=='ring'?(radius,fit)=>{
           ctx.save();
           try{ctx.scale(1/fit,1/fit);ctx.translate(-cx,-cy);drawNeonCopies(ctx,w,h,clock,punch,cx,cy,radius,active?spectrum:null);}
           finally{ctx.restore();}
@@ -4108,12 +4112,12 @@ function normalizeNeonMotion(value){return value==='eq'||value==='ring'?value:'f
 function neonRingLayout(w,h,cx,cy,count,span,centralRadius){
   const limit=Math.max(0,Math.min(cx,w-cx,cy,h-cy)-3);
   const desired=Math.min(w,h)*.085*.7*.5*Math.pow(5/Math.max(5,count),.32)*neonSize/100*span;
-  const gap=4,inner=centralRadius+gap;
   const chord=count>1?2*Math.sin(Math.PI/count):2;
-  const side=Math.max(0,Math.min(desired,(limit-inner)/Math.SQRT2,limit*chord/(Math.SQRT2+chord)));
+  const rest=Math.min(limit*.78,Math.max(0,centralRadius));
+  const radius=(rest+limit*.78)*.5;
+  const side=Math.max(0,Math.min(desired,radius*chord/Math.SQRT2,(limit-radius)*Math.SQRT2));
   const pad=side*Math.SQRT1_2;
-  const radius=Math.max(inner+pad,Math.min(limit-pad,limit*.78));
-  return {side,radius,jump:Math.max(0,Math.min(limit-pad-radius,Math.min(w,h)*.12))};
+  return {side,radius,jump:Math.max(0,limit-pad-radius)};
 }
 function neonEqSide(w,h,count,span){
   const base=Math.min(w,h)*.085*.7*.5*Math.pow(5/Math.max(5,count),.32)*neonSize/100;
