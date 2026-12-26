@@ -611,6 +611,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
       <label id="snowColorRow" class="compactSetting" hidden>RGB<input id="snowColor" type="color"></label>
       <label class="compactSetting">Реакция на музыку<input id="snowMusic" type="checkbox"></label>
     </div>
+    <label id="sparkModeRow" hidden>Искры<select id="sparkMode"><option value="normal">Обычный</option><option value="salute">Салют</option><option value="bass">Салют Bass</option></select></label>
     <label id="fxEyesRow" hidden>Глаза <input id="fxEyes" type="checkbox" checked></label>
     <div id="fxArcColorRow" hidden><select id="fxContourMode" hidden aria-label="Цвет контура"><option value="auto">Авто</option><option value="rgb">RGB</option></select><label style="display:flex;align-items:center;justify-content:space-between">Цвет RGB (сохраняется сразу)<input id="fxArcColor" type="color" aria-label="Цвет молний" style="width:30px;height:26px;padding:1px;border:1px solid #777;border-radius:5px;background:transparent"></label></div>
     <div class="cycleRow"><button type="button" id="fxCycleRemove">Убрать цикл</button><button type="submit">Сохранить</button><button type="button" id="fxCycleCancel">Отмена</button></div>
@@ -1188,7 +1189,7 @@ function setting(){
         emojiAuto,
         autoExcludedFigures:[...autoExcludedFigures],
         effects:Object.fromEntries(Object.keys(emojiFX).map(key=>[key,fxManual[key]])),
-        snowSettings,
+        snowSettings,sparkMode,
         effectCycles:fxCycles
       })
     );
@@ -2799,6 +2800,10 @@ function drawFXAttached(ctx,r,active,panelOpen,textMix=0,depthMix=0){
 // Bounded particle pool. Motion is evaluated in audio time.
 var sparkViewportWidth,sparkViewportHeight;
 const FX_SPARK_CAPACITY=192;
+var sparkMode="normal";
+const sparkFlashAt=new Float64Array(FX_SPARK_CAPACITY);
+const SPARK_FLASH_LIFE=.11;
+function normalizeSparkMode(value){return value==="salute"||value==="bass"?value:"normal";}
 
 var fxSparkPool=new Float64Array(
   FX_SPARK_CAPACITY*10
@@ -2811,6 +2816,7 @@ var fxSparkSerial=0;
 
 function resetFXSparks(){
   fxSparkPool.fill(0);
+  sparkFlashAt.fill(Infinity);
   fxSparkCursor=0;
   fxSparkPending=0;
   fxSparkLastEmission=-Infinity;
@@ -2827,6 +2833,12 @@ function queueFXSparks(strength){
 
   if(strength<.24)return;
 
+  if(sparkMode==="bass"){
+    for(let i=0;i<FX_SPARK_CAPACITY;i++){
+      const p=i*10,life=fxSparkPool[p+5],age=fxTime-fxSparkPool[p+4];
+      if(life>0&&age>=.16&&age<life&&sparkFlashAt[i]===Infinity)sparkFlashAt[i]=fxTime;
+    }
+  }
   fxSparkPending=Math.max(
     fxSparkPending,
     strength
@@ -2894,6 +2906,7 @@ function emitFXSparks(r,panelFit,time,strength){
     )*style.bgSize;
 
     const p=fxSparkCursor*10;
+    sparkFlashAt[fxSparkCursor]=Infinity;
 
     fxSparkCursor=
       (fxSparkCursor+1)%FX_SPARK_CAPACITY;
@@ -2929,9 +2942,13 @@ function drawFXSparks(ctx,time){
 
       if(life<=0)continue;
 
-      const age=time-fxSparkPool[p+4];
+      const born=fxSparkPool[p+4];
+      const flashAt=sparkMode==="normal"?Infinity:Math.min(sparkFlashAt[i],born+life);
+      const flashing=time>=flashAt;
+      const flashAge=time-flashAt;
+      const age=(flashing?flashAt:time)-born;
 
-      if(age<0||age>=life){
+      if(age<0||(flashing?flashAge>=SPARK_FLASH_LIFE:age>=life)){
         fxSparkPool[p+5]=0;
         continue;
       }
@@ -2952,7 +2969,8 @@ function drawFXSparks(ctx,time){
 
       const fadeIn=Math.min(1,age/.018);
 
-      const fadeOut=Math.pow(1-u,1.65);
+      const flashEnvelope=flashing?Math.pow(Math.max(0,1-flashAge/SPARK_FLASH_LIFE),1.6):0;
+      const fadeOut=sparkMode==="normal"?Math.pow(1-u,1.65):flashing?flashEnvelope:Math.max(.28,Math.pow(1-u,1.25));
 
       const shimmer=.88+.12*Math.sin(
         age*13+fxSparkPool[p+9]
@@ -2968,7 +2986,7 @@ function drawFXSparks(ctx,time){
       if(alpha<.012)continue;
 
       const head=fxSparkPool[p+6]*
-        (1-.55*u);
+        (flashing?(1.1+1.1*flashEnvelope):(1-.55*u));
 
       const k=fxSparkPool[p+7]|0;
 
@@ -2990,7 +3008,7 @@ function drawFXSparks(ctx,time){
       const tx=fxSparkPool[p]+vx*previousTravel;
       const ty=fxSparkPool[p+1]+vy*previousTravel;
 
-      if(Math.hypot(x-tx,y-ty)>.4){
+      if(!flashing&&Math.hypot(x-tx,y-ty)>.4){
         const trail=ctx.createLinearGradient(
           tx,ty,x,y
         );
@@ -3011,7 +3029,7 @@ function drawFXSparks(ctx,time){
       }
 
       // Soft colored halo.
-      const glowRadius=head*2.7;
+      const glowRadius=head*(flashing?3.4:2.7);
 
       const glow=ctx.createRadialGradient(
         x,y,0,x,y,glowRadius
@@ -5578,12 +5596,13 @@ const snowCycleMode=document.getElementById('snowCycleMode');
 const snowMode=document.getElementById('snowMode');
 function syncSnowDialog(){
   const snow=fxEditButton?.dataset.fx==='snow';
-  const timed=!snow||snowCycleMode.value==='cycle';
-  document.getElementById('snowCycleModeRow').hidden=!snow;
+  const configurable=snow||fxEditButton?.dataset.fx==="sparks";
+  const timed=!configurable||snowCycleMode.value==='cycle';
+  document.getElementById('snowCycleModeRow').hidden=!configurable;
   document.getElementById('fxCycleTimes').hidden=!timed;
   fxOn.disabled=fxOff.disabled=!timed;
   document.getElementById('snowColorRow').hidden=!snow||snowMode.value!=='rgb';
-  document.getElementById('fxCycleRemove').hidden=snow;
+  document.getElementById('fxCycleRemove').hidden=configurable;
 }
 snowCycleMode.onchange=snowMode.onchange=syncSnowDialog;
 function cycleKey(button){return button.dataset.fx||rangeControls.key();}
@@ -5593,6 +5612,9 @@ function openFXCycle(button){
   if(fxDialog.open)return;
   fxEditButton=button;
   const snow=button.dataset.fx==='snow';
+  const sparks=button.dataset.fx==='sparks';
+  document.getElementById("sparkModeRow").hidden=!sparks;
+  document.getElementById("sparkMode").value=sparkMode;
   document.getElementById('fxSnowSettings').hidden=!snow;
   for(const key of ['count','size','speed','mode','color','music']){
     const el=document.getElementById('snow'+key[0].toUpperCase()+key.slice(1));
@@ -5615,6 +5637,10 @@ function openFXCycle(button){
 function saveFXCycle(cycle){
   if(!fxEditButton)return;
   const key=cycleKey(fxEditButton);
+  if(key==="sparks"){
+    const next=normalizeSparkMode(document.getElementById("sparkMode").value);
+    if(next!==sparkMode){sparkMode=next;resetFXSparks();}
+  }
   if(key==='snow'){
     const fields={};
     for(const k of ['count','size','speed','mode','color','music']){
@@ -5631,7 +5657,7 @@ function saveFXCycle(cycle){
 }
 document.getElementById('fxCycleForm').addEventListener('submit',event=>{
   event.preventDefault();
-  if(fxEditButton?.dataset.fx==='snow'&&snowCycleMode.value==='continuous'){saveFXCycle(null);return;}
+  if(['snow','sparks'].includes(fxEditButton?.dataset.fx)&&snowCycleMode.value==='continuous'){saveFXCycle(null);return;}
   const cycle={on:fxOn.valueAsNumber,off:fxOff.valueAsNumber};
   if(validFXCycle(cycle))saveFXCycle(cycle);
 });
@@ -6474,6 +6500,7 @@ try{
     contourEyes=saved.contourEyes!==false;
     contourColor=normalizeColor(saved.contourColor)||contourColor;
     snowSettings=normalizeSnowSettings(saved.snowSettings);
+    sparkMode=normalizeSparkMode(saved.sparkMode);
     setArcColor(saved.arcColor);
     setSpikeColor(saved.spikeColor);
     emoji3D=saved.emoji3D===true;
