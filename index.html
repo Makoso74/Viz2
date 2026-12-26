@@ -481,6 +481,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 #autoFigureList label{display:flex;align-items:center;gap:6px;min-width:0;min-height:30px;font-size:12px;color:#f2f5ff;overflow-wrap:anywhere}
 #autoFigureList input{flex:none;accent-color:#55d9ff}
 #autoFigureSettings .row{justify-content:space-between;margin-bottom:4px}
+#trackTitleDialog input,#trackTitleDialog select{font-size:16px}
 </style>
 </head>
 <body>
@@ -636,7 +637,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 </dialog>
 <dialog id="trackTitleDialog" style="margin:auto;width:min(340px,92vw);max-height:90dvh;overflow:auto;background:#222733;color:#e7eaf0;border:1px solid #55d9ff;border-radius:10px;padding:12px">
 <form id="trackTitleForm" style="display:grid;gap:10px">
-<strong>Название трека</strong>
+<strong tabindex="-1" autofocus>Название трека</strong>
 <label>Название (пусто — из файла)<input id="trackTitleText" type="text" maxlength="160" style="width:100%;font-size:16px"></label>
 <label>Шрифт <select id="trackTitleFont"><option value="normal">Обычный</option><option value="bold">Жирный</option><option value="future">Футуристический</option></select></label>
 <label>Размер, % <input id="trackTitleSize" type="number" min="50" max="200" required></label>
@@ -984,8 +985,15 @@ function openTrackTitle(){
   syncTrackTitleMenu();titleEl('Dialog').showModal();
 }
 titleEl('Mode').onchange=titleEl('Position').onchange=syncTrackTitleMenu;
-titleEl('Cancel').onclick=()=>titleEl('Dialog').close();
-titleEl('Form').onsubmit=e=>{e.preventDefault();trackTitleOverride=titleEl('Text').value.trim();for(const k of ['Font','Mode','Color','Position'])trackTitle[k.toLowerCase()]=titleEl(k).value;for(const k of ['Size','Height'])trackTitle[k.toLowerCase()]=titleEl(k).valueAsNumber;for(const k of ['Glow','Music'])trackTitle[k.toLowerCase()]=titleEl(k).checked;saveTrackTitle();titleEl('Dialog').close();if(!playing||transportDirect)idle();};
+function closeTrackTitle(){
+  const dialog=titleEl('Dialog'),focused=document.activeElement;
+  if(dialog.contains(focused))focused.blur();
+  dialog.close();
+  titleEl('Button').focus({preventScroll:true});
+}
+titleEl('Dialog').addEventListener('cancel',e=>{e.preventDefault();closeTrackTitle();});
+titleEl('Cancel').onclick=closeTrackTitle;
+titleEl('Form').onsubmit=e=>{e.preventDefault();trackTitleOverride=titleEl('Text').value.trim();for(const k of ['Font','Mode','Color','Position'])trackTitle[k.toLowerCase()]=titleEl(k).value;for(const k of ['Size','Height'])trackTitle[k.toLowerCase()]=titleEl(k).valueAsNumber;for(const k of ['Glow','Music'])trackTitle[k.toLowerCase()]=titleEl(k).checked;saveTrackTitle();closeTrackTitle();if(!playing||transportDirect)idle();};
 function drawTrackTitle(ctx,w,h,cx,cy,r,punch,time){
   const text=trackTitleOverride||trackTitleName;if(!trackTitle.enabled||!text)return;
   const cfg=trackTitle,s=Math.min(w,h),maxWidth=w*.76;
