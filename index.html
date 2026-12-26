@@ -532,6 +532,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 <button id="autoFigureToggle" type="button" aria-label="Фигуры AUTO" aria-expanded="false" aria-controls="autoFigureSettings">⚙</button>
 </div>
 <div id="autoFigureSettings" hidden>
+  <label class="row">Набор фигур <select id="figureCategory"><option value="all">Все</option><option value="emoji">Эмодзи</option><option value="geometry">Геометрия</option></select></label>
   <div class="row"><span>Фигуры AUTO</span><button id="autoFigureAll" type="button">Выбрать все</button><button id="autoFigureClear" type="button">Очистить все</button></div>
   <div id="autoFigureList" role="group" aria-label="Разрешённые фигуры AUTO"></div>
 </div>
@@ -553,6 +554,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
     <button type="button" data-fx="rbw" aria-pressed="false">RBW</button>
     <button type="button" data-fx="contour" aria-pressed="true">Контур</button>
     <button type="button" data-fx="snow" aria-pressed="false">Snow</button>
+    <button type="button" id="trackTitleButton" aria-pressed="false" aria-keyshortcuts="Shift+Enter">Title</button>
   </div>
 </div>
 </div>
@@ -632,6 +634,20 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   <p id="ttStatus" role="status">1080 × 1920 · 30 FPS</p><progress id="ttProgress" max="1" value="0" hidden></progress>
   <button id="ttExport" type="button">Экспортировать</button> <button id="ttClose" type="button">Закрыть</button>
 </dialog>
+<dialog id="trackTitleDialog" style="margin:auto;width:min(340px,92vw);max-height:90dvh;overflow:auto;background:#222733;color:#e7eaf0;border:1px solid #55d9ff;border-radius:10px;padding:12px">
+<form id="trackTitleForm" style="display:grid;gap:10px">
+<strong>Название трека</strong>
+<label>Название (пусто — из файла)<input id="trackTitleText" type="text" maxlength="160" style="width:100%;font-size:16px"></label>
+<label>Шрифт <select id="trackTitleFont"><option value="normal">Обычный</option><option value="bold">Жирный</option><option value="future">Футуристический</option></select></label>
+<label>Размер, % <input id="trackTitleSize" type="number" min="50" max="200" required></label>
+<label>Цвет <select id="trackTitleMode"><option value="auto">Auto</option><option value="rgb">RGB</option><option value="rbw">RBW</option></select></label>
+<label id="trackTitleColorRow" hidden>RGB <input id="trackTitleColor" type="color" style="width:34px;height:34px"></label>
+<label>Свечение <input id="trackTitleGlow" type="checkbox"></label>
+<label>Реакция на басы <input id="trackTitleMusic" type="checkbox"></label>
+<label>Положение <select id="trackTitlePosition"><option value="auto">Авто</option><option value="manual">Вручную</option></select></label>
+<label id="trackTitleHeightRow" hidden>Высота от верха, % <input id="trackTitleHeight" type="number" min="50" max="90" required></label>
+<div class="row"><button type="submit">Сохранить</button><button type="button" id="trackTitleCancel">Отмена</button></div>
+</form></dialog>
 <script>
 (function () {
   'use strict';
@@ -945,6 +961,8 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
           try{ctx.scale(1/fit,1/fit);ctx.translate(-cx,-cy);drawNeonCopies(ctx,w,h,clock,punch,cx,cy,radius,active?spectrum:null);}
           finally{ctx.restore();}
         }:null},clock,active);
+      ctx.translate(-cx,-cy);
+      drawTrackTitle(ctx,w,h,cx,cy,s*Math.min(.32,.17*zoom),active?punch:0,t);
     } finally {
       ctx.restore();
       // Canvas paths are not part of the save/restore stack.
@@ -952,6 +970,62 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
     }
   }
 
+const titleEl=k=>document.getElementById('trackTitle'+k);
+const trackTitle={enabled:false,font:'bold',size:100,mode:'auto',color:'#ffffff',glow:true,music:true,position:'auto',height:73};
+let trackTitleName='',trackTitleOverride='',trackTitleCache=null;
+try{const v=JSON.parse(localStorage.getItem('viz2.trackTitle.v1'));if(v){for(const k of ['enabled','glow','music'])if(typeof v[k]==='boolean')trackTitle[k]=v[k];for(const [k,values] of Object.entries({font:['normal','bold','future'],mode:['auto','rgb','rbw'],position:['auto','manual']}))if(values.includes(v[k]))trackTitle[k]=v[k];for(const [k,min,max] of [['size',50,200],['height',50,90]])if(Number.isFinite(v[k]))trackTitle[k]=Math.max(min,Math.min(max,v[k]));if(/^#[0-9a-f]{6}$/i.test(v.color))trackTitle.color=v.color;}}catch(e){}
+titleEl('Button').setAttribute('aria-pressed',String(trackTitle.enabled));
+function saveTrackTitle(){titleEl('Button').setAttribute('aria-pressed',String(trackTitle.enabled));try{localStorage.setItem('viz2.trackTitle.v1',JSON.stringify(trackTitle));}catch(e){}}
+function syncTrackTitleMenu(){titleEl('ColorRow').hidden=titleEl('Mode').value!=='rgb';titleEl('HeightRow').hidden=titleEl('Position').value!=='manual';}
+function openTrackTitle(){
+  titleEl('Text').value=trackTitleOverride;titleEl('Text').placeholder=trackTitleName;
+  for(const k of ['Font','Size','Mode','Color','Position','Height'])titleEl(k).value=trackTitle[k.toLowerCase()];
+  for(const k of ['Glow','Music'])titleEl(k).checked=trackTitle[k.toLowerCase()];
+  syncTrackTitleMenu();titleEl('Dialog').showModal();
+}
+titleEl('Mode').onchange=titleEl('Position').onchange=syncTrackTitleMenu;
+titleEl('Cancel').onclick=()=>titleEl('Dialog').close();
+titleEl('Form').onsubmit=e=>{e.preventDefault();trackTitleOverride=titleEl('Text').value.trim();for(const k of ['Font','Mode','Color','Position'])trackTitle[k.toLowerCase()]=titleEl(k).value;for(const k of ['Size','Height'])trackTitle[k.toLowerCase()]=titleEl(k).valueAsNumber;for(const k of ['Glow','Music'])trackTitle[k.toLowerCase()]=titleEl(k).checked;saveTrackTitle();titleEl('Dialog').close();if(!playing||transportDirect)idle();};
+function drawTrackTitle(ctx,w,h,cx,cy,r,punch,time){
+  const text=trackTitleOverride||trackTitleName;if(!trackTitle.enabled||!text)return;
+  const cfg=trackTitle,s=Math.min(w,h),maxWidth=w*.76;
+  const family=cfg.font==='future'?'monospace':'system-ui,sans-serif',weight=cfg.font==='normal'?500:750;
+  const key=JSON.stringify([text,w,h,cfg.font,cfg.size]);
+  ctx.save();try{
+    ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;ctx.textAlign='center';ctx.textBaseline='middle';
+    if(trackTitleCache?.key!==key){
+      let size=Math.max(8,s*.065*cfg.size/100),lines=[text];
+      for(let attempt=0;attempt<60;attempt++){
+        ctx.font=`${weight} ${size}px ${family}`;
+        if(ctx.measureText(text).width<=maxWidth){lines=[text];break;}
+        const chars=Array.from(text);let split=Math.floor(chars.length/2),best=Infinity;
+        for(let i=1;i<chars.length;i++){if(chars[i]!==' ')continue;const d=Math.abs(i-chars.length/2);if(d<best){best=d;split=i;}}
+        lines=[chars.slice(0,split).join('').trim(),chars.slice(split).join('').trim()];
+        if(lines.every(v=>ctx.measureText(v).width<=maxWidth))break;
+        size*=.9;
+      }
+      trackTitleCache={key,size,lines};
+    }
+    const {size,lines}=trackTitleCache,block=size*1.2*lines.length;
+    let y=h*.73;
+    if(cfg.position==='manual')y=h*cfg.height/100;
+    else if(neonCount&&neonMotion==='ring'){
+      const layout=neonRingLayout(w,h,cx,cy,neonCount,getNeonSprite(emojiChoice,neonColor).span,r);
+      y=Math.max(y,cy+layout.radius+layout.jump+layout.side/2+block/2+s*.025);
+    }else if(neonCount&&neonMotion==='eq'){
+      const side=neonEqSide(w,h,neonCount,getNeonSprite(emojiChoice,neonColor).span);
+      const top=Math.max(h*.60,cy+r+4),floor=h*.92-side/2;
+      y=Math.min(y,floor-Math.max(0,h*.84-top-side)-side/2-block/2-s*.025);
+    }
+    y=Math.max(cy+r+block/2,Math.min(h*.83-block/2,y));
+    const hit=cfg.music?punch:0;
+    ctx.font=`${weight} ${size}px ${family}`;
+    ctx.fillStyle=cfg.mode==='rgb'?cfg.color:cfg.mode==='rbw'?`hsl(${time*65%360},95%,75%)`:emojiSceneColor(.5,1);
+    ctx.shadowColor=ctx.fillStyle;ctx.shadowBlur=cfg.glow?size*(.24+.55*hit):0;
+    ctx.strokeStyle='rgba(0,0,0,.65)';ctx.lineWidth=Math.max(1,size*.055);
+    for(let i=0;i<lines.length;i++){const yy=y+(i-(lines.length-1)/2)*size*1.2;ctx.strokeText(lines[i],cx,yy,maxWidth);ctx.fillText(lines[i],cx,yy,maxWidth);}
+  }finally{ctx.restore();}
+}
 var fi=document.getElementById('fi'),fn=document.getElementById('fn'),c=document.getElementById('c'),ctx=c.getContext('2d');
 var pl=document.getElementById('pl'),pa=document.getElementById('pa'),st=document.getElementById('st');
 var pr=document.getElementById('pr'),ct=document.getElementById('ct'),du=document.getElementById('du');
@@ -1167,7 +1241,7 @@ var emojiAutoAudio=null;
 var emojiAutoLastTime=null;
 var emojiAutoSince=null;
 var emojiAutoHistory=[];
-var autoExcludedFigures=new Set();
+var autoExcludedFigures=new Set(),figureCategory="all";
 
 function normalizeVisualRange(value,min,max,fallback=100,step=5){
   if(!Number.isFinite(value))return fallback;
@@ -1191,7 +1265,7 @@ function setting(){
         neonMotion,neonColor,arcColor,spikeColor,contourMode,contourColor,contourEyes,clipQuality:typeof clipQuality==='number'?clipQuality:480,
         emoji3D:fxManual['3d'],
         emojiAuto,
-        autoExcludedFigures:[...autoExcludedFigures],
+        autoExcludedFigures:[...autoExcludedFigures],figureCategory,
         effects:Object.fromEntries(Object.keys(emojiFX).map(key=>[key,fxManual[key]])),
         snowSettings,sparkMode,
         effectCycles:fxCycles
@@ -5232,7 +5306,7 @@ for(let kind=0;kind<6;kind++)emojiShape(kind);
 var emojiFigure=document.getElementById('emojiFigure');
 var emojiNext=document.getElementById('emojiNext');
 var emojiAutoToggle=document.getElementById('emojiAutoToggle');
-const autoCatalog=Array.from(emojiFigure.options,option=>({id:Number(option.value),label:option.textContent}));
+const autoCatalog=Array.from(emojiFigure.options,option=>({id:Number(option.value),label:option.textContent,option,group:option.parentElement}));
 const autoIds=autoCatalog.map(item=>item.id).sort((a,b)=>a-b);
 const autoFigureToggle=document.getElementById('autoFigureToggle');
 const autoFigureSettings=document.getElementById('autoFigureSettings');
@@ -5240,6 +5314,28 @@ const autoFigureList=document.getElementById('autoFigureList');
 const autoFigureAll=document.getElementById('autoFigureAll');
 const autoFigureClear=document.getElementById('autoFigureClear');
 const autoChecks=new Map();
+const figureCategoryInput=document.getElementById('figureCategory');
+let categoryIds=autoIds,allowedIds=autoIds;
+function normalizeFigureCategory(value){return value==='emoji'||value==='geometry'?value:'all';}
+function syncFigureCategory(){
+  figureCategoryInput.value=figureCategory;
+  categoryIds=autoIds.filter(id=>figureCategory==='all'||(id!==TEXT_KIND&&(isGeometry(id)===(figureCategory==='geometry'))));
+  for(const item of autoCatalog){
+    if(categoryIds.includes(item.id)||(item.id===TEXT_KIND&&emojiChoice===TEXT_KIND)){
+      if(item.option.parentElement!==item.group)item.group.append(item.option);
+    }else item.option.remove();
+  }
+  // Restore catalog order after changing categories.
+  for(const item of autoCatalog)if(item.option.parentElement===item.group)item.group.append(item.option);
+  for(const group of emojiFigure.querySelectorAll('optgroup'))group.hidden=!group.children.length;
+  emojiFigure.value=String(emojiChoice);
+}
+figureCategoryInput.addEventListener('change',()=>{
+  figureCategory=normalizeFigureCategory(figureCategoryInput.value);
+  syncFigureCategory();
+  if(!categoryIds.includes(emojiChoice)&&emojiChoice!==TEXT_KIND)selectEmojiFigure(categoryIds.find(id=>!autoExcludedFigures.has(id))??categoryIds[0]);
+  applyAutoFigures();
+});
 
 function normalizeAutoExcluded(value){
   const excluded=new Set(Array.isArray(value)?value.filter(id=>autoIds.includes(id)):[]);
@@ -5248,26 +5344,29 @@ function normalizeAutoExcluded(value){
 }
 
 function syncAutoFigures(){
-  const count=autoIds.length-autoExcludedFigures.size;
-  autoFigureToggle.textContent='⚙ '+count+'/'+autoIds.length;
-  autoFigureAll.disabled=count===autoIds.length;
-  autoFigureClear.disabled=count===1&&!autoExcludedFigures.has(emojiChoice);
+  allowedIds=categoryIds.filter(id=>!autoExcludedFigures.has(id));
+  const count=allowedIds.length;
+  autoFigureToggle.textContent='⚙ '+count+'/'+categoryIds.length;
+  autoFigureAll.disabled=count===categoryIds.length;
+  autoFigureClear.disabled=count<=1;
   for(const [id,input] of autoChecks){
     input.checked=!autoExcludedFigures.has(id);
+    input.parentElement.hidden=!categoryIds.includes(id);
+    input.parentElement.style.display=categoryIds.includes(id)?"":"none";
     input.disabled=input.checked&&count===1;
   }
 }
 
 function ensureAutoFigure(){
-  if(!emojiAuto||!autoExcludedFigures.has(emojiChoice))return;
-  const allowed=autoIds.filter(id=>!autoExcludedFigures.has(id));
-  if(allowed.length)selectEmojiFigure(allowed[Math.floor(Math.random()*allowed.length)]);
+  if(!emojiAuto)return;
+  if(!allowedIds.length){emojiAuto=false;syncEmojiAuto();return;}
+  if(!allowedIds.includes(emojiChoice))selectEmojiFigure(allowedIds[Math.floor(Math.random()*allowedIds.length)]);
 }
 
 function applyAutoFigures(){
+  syncAutoFigures();
   ensureAutoFigure();
   resetEmojiAuto();
-  syncAutoFigures();
   setting();
 }
 
@@ -5280,17 +5379,18 @@ for(const item of autoCatalog){
   autoChecks.set(item.id,input);
   input.addEventListener('change',function(){
     if(input.checked)autoExcludedFigures.delete(item.id);
-    else if(autoIds.length-autoExcludedFigures.size>1)autoExcludedFigures.add(item.id);
+    else if(allowedIds.length>1)autoExcludedFigures.add(item.id);
     applyAutoFigures();
   });
 }
 autoFigureAll.addEventListener('click',function(){
-  autoExcludedFigures.clear();
+  for(const id of categoryIds)autoExcludedFigures.delete(id);
   applyAutoFigures();
 });
 autoFigureClear.addEventListener('click',function(){
-  if(!autoIds.includes(emojiChoice))return;
-  autoExcludedFigures=new Set(autoIds.filter(id=>id!==emojiChoice));
+  const keep=allowedIds.includes(emojiChoice)?emojiChoice:allowedIds[0];
+  if(keep===undefined)return;
+  for(const id of categoryIds)if(id!==keep)autoExcludedFigures.add(id);
   applyAutoFigures();
 });
 autoFigureToggle.addEventListener('click',function(){
@@ -5324,7 +5424,7 @@ function selectEmojiFigure(kind,clock=performance.now()){
       emojiAutoHistory.shift();
   }
 
-  emojiFigure.value=String(kind);
+  syncFigureCategory();
   syncAutoFigures();
   resetEmojiAuto();
 
@@ -5338,11 +5438,12 @@ emojiFigure.onchange=function(){
 };
 
 emojiNext.addEventListener('click',function(){
-  selectManualFigure(autoIds[(autoIds.indexOf(emojiChoice)+1)%autoIds.length]);
+  selectManualFigure(categoryIds[(categoryIds.indexOf(emojiChoice)+1)%categoryIds.length]);
 });
 
 function selectManualFigure(kind){
-  if(emojiAuto&&autoExcludedFigures.has(kind)){
+  if(!categoryIds.includes(kind)&&kind!==TEXT_KIND)return;
+  if(emojiAuto&&(!categoryIds.includes(kind)||autoExcludedFigures.has(kind))){
     emojiAuto=false;
     syncEmojiAuto();
     setting();
@@ -5408,7 +5509,7 @@ function pickEmojiAuto(bd){
     :mid>=high?1:2;
 
   const eligible=id=>id!==emojiChoice&&!autoExcludedFigures.has(id);
-  const pool=autoIds.filter(eligible);
+  const pool=allowedIds.filter(eligible);
 
   // Prefer alternating between the two catalog groups.
   const preferEmoji=isGeometry(emojiChoice);
@@ -5440,7 +5541,7 @@ function pickEmojiAuto(bd){
 }
 
 function updateEmojiAuto(bd,clock,elapsed,beat){
-  if(!emojiAuto||!playing||transportDirect||!audio||autoIds.length-autoExcludedFigures.size<=1)
+  if(!emojiAuto||!playing||transportDirect||!audio||allowedIds.length<=1)
     return;
 
   const time=audio.currentTime;
@@ -5611,6 +5712,7 @@ function syncSnowDialog(){
 snowCycleMode.onchange=snowMode.onchange=syncSnowDialog;
 function cycleKey(button){return button.dataset.fx||rangeControls.key();}
 function openFXCycle(button){
+  if(button.id==='trackTitleButton'){openTrackTitle();return;}
   if(button.id==='textFigure'){openTextMenu();return;}
   if(button.id==='backdropPick'){openBackdropMenu();return;}
   if(fxDialog.open)return;
@@ -5670,7 +5772,7 @@ document.getElementById('fxCycleCancel').onclick=()=>fxDialog.close();
 fxDialog.addEventListener('close',()=>{const button=fxEditButton;fxEditButton=null;if(button&&!botUI.hidden)button.focus({preventScroll:true});});
 function cancelFXPress(){if(fxPress){clearTimeout(fxPress.timer);fxPress=null;}}
 botUI.addEventListener('pointerdown',event=>{
-  const button=event.target.closest('button[data-fx],button[data-range-cycle],#backdropPick,#textFigure');
+  const button=event.target.closest('button[data-fx],button[data-range-cycle],#backdropPick,#textFigure,#trackTitleButton');
   if(!button||!event.isPrimary||event.button!==0)return;
   cancelFXPress();fxSuppress=null;
   const press={button,id:event.pointerId,x:event.clientX,y:event.clientY};
@@ -5688,16 +5790,17 @@ window.addEventListener('blur',cancelFXPress);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelFXPress();});
 document.addEventListener('contextmenu',event=>{if(event.target instanceof Element&&!event.target.closest('input:not([type]),input[type=text],input[type=number],input[type=search],input[type=email],input[type=url],input[type=tel],input[type=password],textarea,[contenteditable=true]'))event.preventDefault();});
 botUI.addEventListener('keydown',event=>{
-  const button=event.target.closest('button[data-fx],button[data-range-cycle],#backdropPick,#textFigure');
+  const button=event.target.closest('button[data-fx],button[data-range-cycle],#backdropPick,#textFigure,#trackTitleButton');
   if(button&&event.shiftKey&&event.key==='Enter'){
     event.preventDefault();if(!event.repeat)openFXCycle(button);
   }
 });
 botUI.addEventListener('click',event=>{
-  const button=event.target.closest('button[data-fx],button[data-range-cycle],#backdropPick,#textFigure');
+  const button=event.target.closest('button[data-fx],button[data-range-cycle],#backdropPick,#textFigure,#trackTitleButton');
   if(!button)return;
   if(fxSuppress===button&&event.detail!==0){fxSuppress=null;return;}
   if(fxDialog.open)return;
+  if(button.id==='trackTitleButton'){trackTitle.enabled=!trackTitle.enabled;saveTrackTitle();if(!playing||transportDirect)idle();return;}
   if(button.id==='textFigure'){selectManualFigure(TEXT_KIND);return;}
   if(button.id==='backdropPick'){backdropInput.click();return;}
   if(button.hasAttribute('data-range-cycle'))return;
@@ -5777,6 +5880,7 @@ function syncControls(){var ready=mediaState==='ready';pl.disabled=!ready||playi
 function failMedia(){halt(false,"Ошибка аудио");mediaState='error';if(audio)audio.pause();pr.value=0;pr.max=100;ct.textContent=du.textContent='0:00';fn.textContent='Не удалось открыть файл';syncControls();showUI();idle()}
 var loadSerial=0;
 async function load(file){
+trackTitleName=file.name.replace(/\.[^.]+$/,'');trackTitleOverride='';
 var serial=++loadSerial;
 resetSectionTrack(file);
 stop('Смена трека');mediaState='loading';syncControls();fn.textContent=file.name;du.textContent='0:00';pr.max=100;
@@ -6510,6 +6614,7 @@ try{
     emoji3D=saved.emoji3D===true;
     emojiAuto=saved.emojiAuto===true;
     autoExcludedFigures=normalizeAutoExcluded(saved.autoExcludedFigures);
+    figureCategory=normalizeFigureCategory(saved.figureCategory);
     if(saved.effects&&
        typeof saved.effects==='object'){
       for(const key of Object.keys(emojiFX)){
@@ -6907,7 +7012,9 @@ for(const button of fxButtons){
 emojiDepthMix=emoji3D?1:0;
 updateFXCycles(true);
 syncEmojiAuto();
+syncFigureCategory();
 syncAutoFigures();
+if(!categoryIds.includes(emojiChoice))selectEmojiFigure(allowedIds[0]??categoryIds[0]);
 ensureAutoFigure();
 updateFXPanelBounds();
 resize();
