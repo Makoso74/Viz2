@@ -633,6 +633,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 <label>Секторы <select id="kaleidoSectors" style="font-size:16px"><option value="0">AUTO</option><option>4</option><option>6</option><option>8</option><option>10</option><option>12</option><option>14</option><option>16</option><option>18</option><option>20</option><option>22</option><option>24</option></select></label>
 <label>Плотность <input id="kaleidoDensity" type="range" min="50" max="200" value="100"></label>
 <label>Вращение <input id="kaleidoSpeed" type="range" min="0" max="200" value="50"></label>
+<label><input type="checkbox" id="kaleidoAuto" checked> Автосмена узора</label>
 <button type="button" id="kaleidoNew">Новый узор</button><button>Закрыть</button></form></dialog>
 <dialog id="clipQualityDialog" class="ui" style="color:white;border:1px solid #555;border-radius:12px;padding:16px">
   <form method="dialog"><p>Разрешение видео</p><p id="clipQualityDuration"></p><div id="clipQualityOptions" style="display:grid;gap:8px"></div><button>Закрыть</button></form>
@@ -709,46 +710,91 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
 
 // Kaleido: one bounded source point set, reflected as a dihedral group.
 let kaleidoEnabled=false,kaleidoPattern=null,kaleidoBackground='#000000';
-let kaleidoCfg={sectors:0,density:100,speed:50};
+let kaleidoCfg={sectors:0,density:100,speed:50,auto:true};
+let kaleidoSequence=null;
 try{const v=JSON.parse(localStorage.getItem('viz2.kaleido.v1')||'{}');
+  if(typeof v.auto==='boolean')kaleidoCfg.auto=v.auto;
   if(/^#[0-9a-f]{6}$/i.test(v.background))kaleidoBackground=v.background;
   if([0,4,6,8,10,12,14,16,18,20,22,24].includes(v.sectors))kaleidoCfg.sectors=v.sectors;
   for(const k of ['density','speed'])if(Number.isFinite(v[k]))kaleidoCfg[k]=clamp(v[k],k==='density'?50:0,200);
 }catch(e){}
 function saveKaleido(){try{localStorage.setItem('viz2.kaleido.v1',JSON.stringify({...kaleidoCfg,background:kaleidoBackground}));}catch(e){}}
-function newKaleido(seed=crypto.getRandomValues(new Uint32Array(1))[0]){
-  let state=seed>>>0;const rand=()=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return state/4294967296;};
-  const n=kaleidoCfg.sectors||[4,6,8,10,12,16,20,24][Math.floor(rand()*8)];
-  const family=Math.floor(rand()*6),points=[],count=Math.max(40,Math.round(emojiN*kaleidoCfg.density/100/n));
-  const shape=emojiShape(emojiChoice),angle=rand()*emojiTau,cs=Math.cos(angle),sn=Math.sin(angle),shift=rand(),spread=.35+rand()*.5;
-  for(let i=0;i<count;i++){
-    const u=(i+.5)/count,j=Math.floor(rand()*emojiN)*EMOJI_STRIDE,x=shape[j],y=shape[j+1],a=x*cs-y*sn,b=x*sn+y*cs;
-    const q=rand(),z=rand(),v=clamp(.5+a*.23,0,1),d=clamp(.5+b*.23,0,1);
-    let r,f;
-    switch(family){
-      case 0:r=.13+.75*u;f=.5+.39*Math.sin(u*6.28+shift*3);break;
-      case 1:r=.12+.78*v;f=.1+.8*d;break;
-      case 2:r=.09+.8*u;f=.12+.76*u*u;break;
-      case 3:r=.18+.7*v;f=.5+.42*Math.sin(u*28+shift*6);break;
-      case 4:r=.15+.72*u;f=.17+.14*Math.sin(u*9+shift*4);break;
-      default:r=.48+.32*Math.sin(u*13+shift*6);f=.5+.39*Math.cos(u*17);break;
-    }
-    points.push({r:clamp(r+(v-.5)*spread*.24,.04,.92),f:clamp(f+(d-.5)*spread*.24,.025,.975),u:q,size:.55+z*.85,phase:rand()*emojiTau,spark:i%13===0});
+const kaleidoHistoryKey='viz2.kaleido.history.v1';
+let kaleidoHistory=[];
+try{const h=JSON.parse(localStorage.getItem(kaleidoHistoryKey)||'[]');if(Array.isArray(h))kaleidoHistory=h.filter(v=>typeof v==='string').slice(-32);}catch(e){}
+const kaleidoBuffer=document.createElement('canvas'),kaleidoCtx=kaleidoBuffer.getContext('2d');
+function newKaleido(seed){
+  let candidate,signature;
+  for(let attempt=0;attempt<64;attempt++){
+    candidate=buildKaleido(seed===undefined||attempt?crypto.getRandomValues(new Uint32Array(1))[0]:seed);
+    signature=[candidate.family,candidate.n,emojiChoice,candidate.layoutKey].join(':');
+    if(!kaleidoHistory.includes(signature))break;
   }
-  kaleidoPattern={seed,n,family,points,spin:rand()<.5?-1:1};
+  kaleidoPattern=candidate;
+  kaleidoSequence=null;
+  kaleidoHistory.push(signature);kaleidoHistory=kaleidoHistory.slice(-32);
+  try{localStorage.setItem(kaleidoHistoryKey,JSON.stringify(kaleidoHistory));}catch(e){}
+}
+function buildKaleido(seed,fixedN){
+  let state=seed>>>0;const rand=()=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return state/4294967296;};
+  const chosen=kaleidoCfg.sectors||[4,6,8,10,12,16,20,24][Math.floor(rand()*8)];
+  const n=fixedN||chosen,family=Math.floor(rand()*6),points=[],count=Math.max(40,Math.round(emojiN*kaleidoCfg.density/100/n));
+  const shape=emojiShape(emojiChoice),angle=rand()*emojiTau,shift=rand(),spread=.35+rand()*.5;
+  const branches=3+Math.floor(rand()*4),reach=.32+rand()*.35,bend=(rand()-.5)*.32;
+  const root=.07+rand()*.08,tip=.64+rand()*.14;
+  for(let i=0;i<count;i++){
+    const u=rand(),q=rand(),z=rand(),j=Math.floor(rand()*emojiN)*EMOJI_STRIDE;
+    const x=shape[j],y=shape[j+1],v=clamp(.5+(x*Math.cos(angle)-y*Math.sin(angle))*.23,0,1);
+    const level=i%10<3?0:i%10<7?1:2;
+    const branch=Math.floor(rand()*branches),base=root+(tip-root)*(.16+.74*branch/Math.max(1,branches-1));
+    const taper=1-.62*branch/branches,side=family%2===0?0:1,dir=side? -1:1;
+    const trunk=r=>side+dir*(.055+(.045+Math.abs(bend)*.2)*Math.sin(r*(4+family)+shift*3));
+    let r=root+(tip-root)*u,f=trunk(r),tail=0;
+    if(level){
+      const len=reach*taper*(.55+.45*v),along=level===2?(.25+.65*Math.floor(q*3)/2):u;
+      r=base+len*along*.55;f=trunk(base)+dir*len*along*(1.1+family*.16);
+      tail=along;
+      if(level===2){r+=len*u*.28;f+=dir*len*u*(family%3===0?-.38:.32);tail=u;}
+    }
+    f+=dir*(v-.5)*.025*spread;
+    points.push({r:clamp(r,.025,.87),f:clamp(f,.012,.988),u:q,size:.55+z*.85,phase:rand()*emojiTau,spark:level===2&&i%5===0,tail});
+  }
+  return {seed,n,family,points,layoutKey:[angle,shift,spread].map(v=>Math.round(v*12)).join(':'),spin:rand()<.5?-1:1};
+}
+// Deterministic media-time sequence: only two layouts cached, no timers or history growth.
+function kaleidoLayouts(t){
+  const base=kaleidoPattern;
+  if(!kaleidoCfg.auto)return [base,base,0];
+  const slot=Math.max(0,Math.floor(t/10));
+  if(!kaleidoSequence||kaleidoSequence.slot!==slot){
+    const make=i=>i===0?base:buildKaleido((base.seed^Math.imul(i,0x9e3779b9))>>>0,base.n);
+    kaleidoSequence={slot,a:make(slot),b:make(slot+1)};
+  }
+  const offset=8+((base.seed^Math.imul(slot+1,2654435761))>>>0)%5*.12;
+  const u=clamp((t-slot*10-offset)/(10-offset),0,1);
+  return [kaleidoSequence.a,kaleidoSequence.b,u*u*(3-2*u)];
 }
 function drawKaleido(ctx,w,h,time,drive,punch,mid,high,zoom){
   if(!kaleidoPattern)newKaleido();
-  const {n,points,spin}=kaleidoPattern,step=emojiTau/n,R=Math.min(w,h)*.46*Math.min(1.1,zoom),t=Number.isFinite(time)?time:0;
-  const radius=R*(1+.10*drive+.10*punch),rotation=t*.12*kaleidoCfg.speed/50*spin;
-  // Compute positions and palette once, not once per reflected sector.
-  const frame=points.map(p=>{const a=clamp(p.f+.055*Math.sin(t*1.4+p.phase)*(.25+mid),.015,.985)*step;
-    const r=radius*p.r*(1+.055*Math.sin(t*2+p.phase)*(.2+mid));
-    return {x:r*Math.cos(a),y:r*Math.sin(a),size:Math.max(.55,R*.006*p.size*(1+.35*punch)),color:emojiSceneColor(p.u,.82),spark:p.spark&&high>.35};});
-  ctx.save();try{ctx.translate(w/2,h/2);ctx.rotate(rotation);ctx.globalCompositeOperation='source-over';
-    for(let j=0;j<n;j++){ctx.save();ctx.rotate((j+(j%2))*step);if(j%2)ctx.scale(1,-1);
-      for(const p of frame){ctx.fillStyle=p.color;ctx.globalAlpha=.12;ctx.beginPath();ctx.arc(p.x,p.y,p.size*2.8,0,emojiTau);ctx.fill();ctx.globalAlpha=.95;ctx.beginPath();ctx.arc(p.x,p.y,p.size,0,emojiTau);ctx.fill();if(p.spark){ctx.globalAlpha=.75;ctx.fillStyle='#fff';ctx.fillRect(p.x-p.size*.4,p.y-p.size*.4,p.size*.8,p.size*.8);}}
-      ctx.restore();}
+  const t=Number.isFinite(time)?Math.max(0,time):0,[a,b,mix]=kaleidoLayouts(t);
+  const {n,spin}=kaleidoPattern,step=emojiTau/n,R=Math.min(w,h)*.39*Math.min(1.1,zoom);
+  const radius=R*(1+.24*drive+.34*punch),rotation=t*.12*kaleidoCfg.speed/50*spin;
+  const frame=a.points.map((p,i)=>{const q=b.points[i],f=lerp(p.f,q.f,mix),tail=lerp(p.tail,q.tail,mix);
+    const phase=lerp(p.phase,q.phase,mix),wave=Math.sin(t*5+phase);
+    const angle=clamp(f+tail*(.08*wave*mid+.12*punch*Math.sin(f*Math.PI)),.008,.992)*step;
+    const r=radius*lerp(p.r,q.r,mix)*(1+tail*(.08*wave*mid+.22*punch));
+    return {x:r*Math.cos(angle),y:r*Math.sin(angle),size:Math.max(.55,R*.006*p.size*(1+.65*punch)),color:emojiSceneColor(p.u,.82),spark:p.spark&&high>.35};});
+  // Rasterize one sector including its soft edges; reflect the same pixels.
+  const dpr=Math.min(2,Math.max(1,Math.abs(ctx.getTransform().a)));
+  const extent=Math.ceil(R*1.85+12),size=Math.ceil(extent*2*dpr);
+  if(kaleidoBuffer.width!==size||kaleidoBuffer.height!==size){kaleidoBuffer.width=size;kaleidoBuffer.height=size;}
+  const k=kaleidoCtx;k.setTransform(dpr,0,0,dpr,size/2,size/2);
+  k.clearRect(-size/dpr/2,-size/dpr/2,size/dpr,size/dpr);
+  for(const p of frame){k.fillStyle=p.color;k.globalAlpha=.12;k.beginPath();k.arc(p.x,p.y,p.size*2.8,0,emojiTau);k.fill();k.globalAlpha=.95;k.beginPath();k.arc(p.x,p.y,p.size,0,emojiTau);k.fill();if(p.spark){k.globalAlpha=.75;k.fillStyle='#fff';k.fillRect(p.x-p.size*.4,p.y-p.size*.4,p.size*.8,p.size*.8);}}
+  k.globalAlpha=1;
+  const side=size/dpr;
+  ctx.save();try{ctx.translate(w/2,h/2);ctx.rotate(rotation);ctx.globalCompositeOperation='lighter';
+    for(let j=0;j<n;j++){ctx.save();ctx.rotate((j+(j%2))*step);if(j%2)ctx.scale(1,-1);ctx.drawImage(kaleidoBuffer,-side/2,-side/2,side,side);ctx.restore();}
   }finally{ctx.restore();}
 }
 
@@ -7650,6 +7696,7 @@ photoStorage().then(files=>{if(!photoRevision&&Array.isArray(files)&&files.lengt
 const kb=document.getElementById('sceneBackground');kb.value=kaleidoBackground;
 kb.oninput=()=>{if(clipSession){kb.value=kaleidoBackground;return;}kaleidoBackground=kb.value;saveKaleido();idle();};
 for(const k of ['sectors','density','speed']){const el=document.getElementById('kaleido'+k[0].toUpperCase()+k.slice(1));el.value=kaleidoCfg[k];el.onchange=()=>{if(clipSession){el.value=kaleidoCfg[k];return;}kaleidoCfg[k]=Number(el.value);saveKaleido();if(k!=='speed')newKaleido();idle();};}
+const ka=document.getElementById('kaleidoAuto');ka.checked=kaleidoCfg.auto;ka.onchange=()=>{if(clipSession){ka.checked=kaleidoCfg.auto;return;}kaleidoCfg.auto=ka.checked;kaleidoSequence=null;saveKaleido();idle();};
 document.getElementById('kaleidoNew').onclick=()=>{if(!clipSession){newKaleido();idle();}};
 
 })();
