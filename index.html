@@ -556,6 +556,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
     <button type="button" data-fx="contour" aria-pressed="true">Контур</button>
     <button type="button" data-fx="snow" aria-pressed="false">Snow</button>
     <button type="button" id="trackTitleButton" aria-pressed="false" aria-keyshortcuts="Shift+Enter">Title</button>
+    <button type="button" id="kaleidoButton" aria-pressed="false">Kaleido</button>
     <button type="button" id="lyricsButton" aria-pressed="false">Lyrics</button>
   </div>
 </div>
@@ -625,8 +626,14 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   <form id="textForm"><p>Text · до 10 символов</p><input id="textValue" aria-label="Текст" required style="font-size:16px;max-width:100%"><select id="textFont" aria-label="Шрифт"><option value="normal">Обычный</option><option value="bold">Жирный</option><option value="italic">Курсив</option></select><div style="display:flex;align-items:center;gap:8px;margin-top:10px"><label for="textContourMode">Цвет контура</label><select id="textContourMode"><option value="auto">Авто</option><option value="rgb">RGB</option></select><input id="textContourColor" type="color" class="emojiSwatch" aria-label="RGB контура текста" hidden></div><p id="textError" role="status"></p><button type="submit">Сохранить</button> <button type="button" id="textCancel">Отмена</button></form>
 </dialog>
 <dialog id="photoDialog" class="ui" style="color:white;border:1px solid #555;border-radius:12px;padding:16px">
-  <form method="dialog"><p>Фон</p><button type="button" id="photoBrightness">Яркость фото</button> <label for="photoOrder">Порядок </label><select id="photoOrder"><option value="random">Random</option><option value="sequence">Sequence</option></select> <label for="photoFlash">Вспышки </label><select id="photoFlash"><option value="single">Single</option><option value="multi">Multi</option></select> <button type="button" id="photoSections">Вспышки по участкам</button> <button type="button" id="photoClear">Очистить фото</button> <button>Закрыть</button></form>
+  <form method="dialog"><p>Фон</p><label>Цвет <input id="sceneBackground" type="color" value="#000000"></label> <button type="button" id="photoBrightness">Яркость фото</button> <label for="photoOrder">Порядок </label><select id="photoOrder"><option value="random">Random</option><option value="sequence">Sequence</option></select> <label for="photoFlash">Вспышки </label><select id="photoFlash"><option value="single">Single</option><option value="multi">Multi</option></select> <button type="button" id="photoSections">Вспышки по участкам</button> <button type="button" id="photoClear">Очистить фото</button> <button>Закрыть</button></form>
 </dialog>
+<dialog id="kaleidoDialog" style="margin:auto;background:#222733;color:white;padding:16px;border-radius:12px;max-width:90vw">
+<form method="dialog" style="display:grid;gap:12px"><strong>Kaleido</strong>
+<label>Секторы <select id="kaleidoSectors" style="font-size:16px"><option value="0">AUTO</option><option>4</option><option>6</option><option>8</option><option>10</option><option>12</option><option>14</option><option>16</option><option>18</option><option>20</option><option>22</option><option>24</option></select></label>
+<label>Плотность <input id="kaleidoDensity" type="range" min="50" max="200" value="100"></label>
+<label>Вращение <input id="kaleidoSpeed" type="range" min="0" max="200" value="50"></label>
+<button type="button" id="kaleidoNew">Новый узор</button><button>Закрыть</button></form></dialog>
 <dialog id="clipQualityDialog" class="ui" style="color:white;border:1px solid #555;border-radius:12px;padding:16px">
   <form method="dialog"><p>Разрешение видео</p><p id="clipQualityDuration"></p><div id="clipQualityOptions" style="display:grid;gap:8px"></div><button>Закрыть</button></form>
 </dialog>
@@ -700,6 +707,51 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
   const fract=v=>v-Math.floor(v);
   const hash=n=>fract(Math.sin(n*127.1+311.7)*43758.5453);
 
+// Kaleido: one bounded source point set, reflected as a dihedral group.
+let kaleidoEnabled=false,kaleidoPattern=null,kaleidoBackground='#000000';
+let kaleidoCfg={sectors:0,density:100,speed:50};
+try{const v=JSON.parse(localStorage.getItem('viz2.kaleido.v1')||'{}');
+  if(/^#[0-9a-f]{6}$/i.test(v.background))kaleidoBackground=v.background;
+  if([0,4,6,8,10,12,14,16,18,20,22,24].includes(v.sectors))kaleidoCfg.sectors=v.sectors;
+  for(const k of ['density','speed'])if(Number.isFinite(v[k]))kaleidoCfg[k]=clamp(v[k],k==='density'?50:0,200);
+}catch(e){}
+function saveKaleido(){try{localStorage.setItem('viz2.kaleido.v1',JSON.stringify({...kaleidoCfg,background:kaleidoBackground}));}catch(e){}}
+function newKaleido(seed=crypto.getRandomValues(new Uint32Array(1))[0]){
+  let state=seed>>>0;const rand=()=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return state/4294967296;};
+  const n=kaleidoCfg.sectors||[4,6,8,10,12,16,20,24][Math.floor(rand()*8)];
+  const family=Math.floor(rand()*6),points=[],count=Math.max(40,Math.round(emojiN*kaleidoCfg.density/100/n));
+  const shape=emojiShape(emojiChoice),angle=rand()*emojiTau,cs=Math.cos(angle),sn=Math.sin(angle),shift=rand(),spread=.35+rand()*.5;
+  for(let i=0;i<count;i++){
+    const u=(i+.5)/count,j=Math.floor(rand()*emojiN)*EMOJI_STRIDE,x=shape[j],y=shape[j+1],a=x*cs-y*sn,b=x*sn+y*cs;
+    const q=rand(),z=rand(),v=clamp(.5+a*.23,0,1),d=clamp(.5+b*.23,0,1);
+    let r,f;
+    switch(family){
+      case 0:r=.13+.75*u;f=.5+.39*Math.sin(u*6.28+shift*3);break;
+      case 1:r=.12+.78*v;f=.1+.8*d;break;
+      case 2:r=.09+.8*u;f=.12+.76*u*u;break;
+      case 3:r=.18+.7*v;f=.5+.42*Math.sin(u*28+shift*6);break;
+      case 4:r=.15+.72*u;f=.17+.14*Math.sin(u*9+shift*4);break;
+      default:r=.48+.32*Math.sin(u*13+shift*6);f=.5+.39*Math.cos(u*17);break;
+    }
+    points.push({r:clamp(r+(v-.5)*spread*.24,.04,.92),f:clamp(f+(d-.5)*spread*.24,.025,.975),u:q,size:.55+z*.85,phase:rand()*emojiTau,spark:i%13===0});
+  }
+  kaleidoPattern={seed,n,family,points,spin:rand()<.5?-1:1};
+}
+function drawKaleido(ctx,w,h,time,drive,punch,mid,high,zoom){
+  if(!kaleidoPattern)newKaleido();
+  const {n,points,spin}=kaleidoPattern,step=emojiTau/n,R=Math.min(w,h)*.46*Math.min(1.1,zoom),t=Number.isFinite(time)?time:0;
+  const radius=R*(1+.10*drive+.10*punch),rotation=t*.12*kaleidoCfg.speed/50*spin;
+  // Compute positions and palette once, not once per reflected sector.
+  const frame=points.map(p=>{const a=clamp(p.f+.055*Math.sin(t*1.4+p.phase)*(.25+mid),.015,.985)*step;
+    const r=radius*p.r*(1+.055*Math.sin(t*2+p.phase)*(.2+mid));
+    return {x:r*Math.cos(a),y:r*Math.sin(a),size:Math.max(.55,R*.006*p.size*(1+.35*punch)),color:emojiSceneColor(p.u,.82),spark:p.spark&&high>.35};});
+  ctx.save();try{ctx.translate(w/2,h/2);ctx.rotate(rotation);ctx.globalCompositeOperation='source-over';
+    for(let j=0;j<n;j++){ctx.save();ctx.rotate((j+(j%2))*step);if(j%2)ctx.scale(1,-1);
+      for(const p of frame){ctx.fillStyle=p.color;ctx.globalAlpha=.12;ctx.beginPath();ctx.arc(p.x,p.y,p.size*2.8,0,emojiTau);ctx.fill();ctx.globalAlpha=.95;ctx.beginPath();ctx.arc(p.x,p.y,p.size,0,emojiTau);ctx.fill();if(p.spark){ctx.globalAlpha=.75;ctx.fillStyle='#fff';ctx.fillRect(p.x-p.size*.4,p.y-p.size*.4,p.size*.8,p.size*.8);}}
+      ctx.restore();}
+  }finally{ctx.restore();}
+}
+
   function drawScene({ctx,w,h,time=0,bass=0,energy=0,hit=0,spectrum,scale=1,intensity=1,backdropAlpha=0,clock,emojiTime=time}, active) {
     if (!ctx || !Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return;
     const s = Math.min(w,h), t = clamp(time,0,1e9);
@@ -767,7 +819,7 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
       ctx.shadowColor = 'transparent';
       ctx.setLineDash([]);
       if ('filter' in ctx) ctx.filter = 'none';
-      ctx.fillStyle = '#020306';
+      ctx.fillStyle = kaleidoBackground;
       ctx.fillRect(0,0,w,h);
       if(backdrop&&backdropAlpha>0&&backdropBrightness>0){
         const alpha=clamp(backdropAlpha,0,.85);
@@ -805,6 +857,11 @@ button:focus-visible,.btn:focus-within,#c:focus-visible{outline:2px solid #a9ccf
         ctx.globalAlpha=1;
       }
       if (s < 12) return;
+      if(kaleidoEnabled){
+        drawKaleido(ctx,w,h,emojiTime,drive,punch,fft(.35),fft(.8),zoom);
+        drawLyrics(ctx,w,h,t,active?punch:0);
+        return;
+      }
       if(haloFlashStrength>0){
         ctx.save();
         try {
@@ -5903,6 +5960,7 @@ function syncSnowDialog(){
 snowCycleMode.onchange=snowMode.onchange=syncSnowDialog;
 function cycleKey(button){return button.dataset.fx||rangeControls.key();}
 function openFXCycle(button){
+  if(button.id==='kaleidoButton'){if(!clipSession)document.getElementById('kaleidoDialog').showModal();return;}
   if(button.id==='lyricsButton'){lyOpen();return;}
   if(button.id==='trackTitleButton'){openTrackTitle();return;}
   if(button.id==='textFigure'){openTextMenu();return;}
@@ -5964,7 +6022,7 @@ document.getElementById('fxCycleCancel').onclick=()=>fxDialog.close();
 fxDialog.addEventListener('close',()=>{const button=fxEditButton;fxEditButton=null;if(button&&!botUI.hidden)button.focus({preventScroll:true});});
 function cancelFXPress(){if(fxPress){clearTimeout(fxPress.timer);fxPress=null;}}
 botUI.addEventListener('pointerdown',event=>{
-  const button=event.target.closest('button[data-fx],button[data-range-cycle],#backdropPick,#textFigure,#trackTitleButton,#lyricsButton');
+  const button=event.target.closest('button[data-fx],button[data-range-cycle],#backdropPick,#textFigure,#trackTitleButton,#lyricsButton,#kaleidoButton');
   if(!button||!event.isPrimary||event.button!==0)return;
   cancelFXPress();fxSuppress=null;
   const press={button,id:event.pointerId,x:event.clientX,y:event.clientY};
@@ -5982,16 +6040,17 @@ window.addEventListener('blur',cancelFXPress);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelFXPress();});
 document.addEventListener('contextmenu',event=>{if(event.target instanceof Element&&!event.target.closest('input:not([type]),input[type=text],input[type=number],input[type=search],input[type=email],input[type=url],input[type=tel],input[type=password],textarea,[contenteditable=true]'))event.preventDefault();});
 botUI.addEventListener('keydown',event=>{
-  const button=event.target.closest('button[data-fx],button[data-range-cycle],#backdropPick,#textFigure,#trackTitleButton,#lyricsButton');
+  const button=event.target.closest('button[data-fx],button[data-range-cycle],#backdropPick,#textFigure,#trackTitleButton,#lyricsButton,#kaleidoButton');
   if(button&&event.shiftKey&&event.key==='Enter'){
     event.preventDefault();if(!event.repeat)openFXCycle(button);
   }
 });
 botUI.addEventListener('click',event=>{
-  const button=event.target.closest('button[data-fx],button[data-range-cycle],#backdropPick,#textFigure,#trackTitleButton,#lyricsButton');
+  const button=event.target.closest('button[data-fx],button[data-range-cycle],#backdropPick,#textFigure,#trackTitleButton,#lyricsButton,#kaleidoButton');
   if(!button)return;
   if(fxSuppress===button&&event.detail!==0){fxSuppress=null;return;}
   if(fxDialog.open)return;
+  if(button.id==='kaleidoButton'){if(clipSession)return;kaleidoEnabled=!kaleidoEnabled;if(kaleidoEnabled)newKaleido();button.setAttribute('aria-pressed',String(kaleidoEnabled));idle();return;}
   if(button.id==='lyricsButton'){if(!lyRows.length){lyOpen();return;}lyCfg.enabled=!lyCfg.enabled;lyReset();lySave();idle();return;}
   if(button.id==='trackTitleButton'){trackTitle.enabled=!trackTitle.enabled;saveTrackTitle();if(!playing||transportDirect)idle();return;}
   if(button.id==='textFigure'){selectManualFigure(TEXT_KIND);return;}
@@ -7587,6 +7646,11 @@ document.getElementById('photoBrightness').onclick=()=>{
 };
 backdropInput.onchange=()=>{const files=Array.from(backdropInput.files);backdropInput.value='';if(files.length)chooseBackdrops(files);};
 photoStorage().then(files=>{if(!photoRevision&&Array.isArray(files)&&files.length&&files.length<=5)chooseBackdrops(files,true);}).catch(()=>{});
+
+const kb=document.getElementById('sceneBackground');kb.value=kaleidoBackground;
+kb.oninput=()=>{if(clipSession){kb.value=kaleidoBackground;return;}kaleidoBackground=kb.value;saveKaleido();idle();};
+for(const k of ['sectors','density','speed']){const el=document.getElementById('kaleido'+k[0].toUpperCase()+k.slice(1));el.value=kaleidoCfg[k];el.onchange=()=>{if(clipSession){el.value=kaleidoCfg[k];return;}kaleidoCfg[k]=Number(el.value);saveKaleido();if(k!=='speed')newKaleido();idle();};}
+document.getElementById('kaleidoNew').onclick=()=>{if(!clipSession){newKaleido();idle();}};
 
 })();
 </script>
